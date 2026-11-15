@@ -258,3 +258,19 @@ func TestCPagesWrongTypeIsUnreadable(t *testing.T) {
 		}
 	}
 }
+
+func TestParseContentPageModified(t *testing.T) {
+	ci := ParseContent([]byte(`{"cPages":{"pages":[
+		{"id":"a","idx":{"value":"ba"},"modifed":"1794428895028"},
+		{"id":"b","idx":{"value":"bb"},"modifed":1794426414182},
+		{"id":"c","idx":{"value":"bc"}},
+		{"id":"d","idx":{"value":"bd"},"modifed":"junk"},
+		{"id":"e","idx":{"value":"be"},"modifed":"0"}]}}`))
+	want := map[string]int64{"a": 1794428895028, "b": 1794426414182}
+	if !reflect.DeepEqual(ci.PageModified, want) {
+		t.Fatalf("PageModified = %v, want %v", ci.PageModified, want)
+	}
+	if ci := ParseContent([]byte(`{"pages":["a"]}`)); ci.PageModified != nil {
+		t.Fatalf("v1 content PageModified = %v, want nil", ci.PageModified)
+	}
+}

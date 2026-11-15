@@ -529,14 +529,109 @@ func TestScopeMismatchExcludedFromPipeline(t *testing.T) {
 	wantEvents(t, "pipeline", e.detect().Pipeline)
 }
 
-func TestTrashedDocNotOnFeed(t *testing.T) {
+func TestTrashedDocOldPagesAndOpensNotOnFeed(t *testing.T) {
 	e := newEnv(t)
 	e.ft.Notebook("nb", "Notes", "trash")
 	e.page("nb", "p1", "strokes_a.rm")
 	e.sweep()
+	// a page with no baseline whose blob predates the doc's first sighting
+	// (old trash) and an open: neither is on the feed
 	e.page("nb", "p2", "strokes_ab.rm")
 	e.ft.Open("nb", 1, e.now.Add(-20*time.Minute))
 	wantEvents(t, "feed", e.detect().Feed)
+}
+
+func TestWritingThenTrashingBeforeTheSweepIsStillAnEdit(t *testing.T) {
+	e := newEnv(t)
+	e.ft.Notebook("nb", "Notes", "")
+	e.page("nb", "p1", "strokes_a.rm")
+	e.sweep()
+	firstSeen := e.now
+
+	// p1 edited (has a baseline), p2 new and written after the first
+	// sighting, then the doc goes to the trash before the next sweep
+	e.page("nb", "p1", "strokes_ab.rm")
+	e.page("nb", "p2", "text_todo.rm")
+	e.at[e.pageHash("nb", "p2")] = firstSeen.Add(30 * time.Second)
+	if err := e.ft.Move("nb", "trash"); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(time.Hour) // the next sweep; p2's blob is past the age gate
+	p := e.detect()
+	wantEvents(t, "feed", p.Feed, "edit nb/p1", "edit nb/p2")
+	if ev := p.Feed[0]; ev.DocName != "Notes" || ev.DocType != DocNotebook {
+		t.Fatalf("event = %+v", ev)
+	}
+	e.state = p.Advance(all(p))
+	wantEvents(t, "feed after accept", e.detect().Feed)
+}
+
+func TestDocCreatedAndTrashedBetweenSweepsIsOnFeed(t *testing.T) {
+	e := newEnv(t)
+	e.ft.Notebook("other", "Other", "")
+	e.page("other", "p1", "strokes_a.rm")
+	e.sweep()
+	e.ft.Notebook("nb", "Scratch", "trash")
+	e.page("nb", "p1", "strokes_a.rm")
+	wantEvents(t, "feed", e.detect().Feed, "edit nb/p1")
+}
+
+func TestEditCarriesWrittenAtFromThePageModified(t *testing.T) {
+	e := newEnv(t)
+	e.rule("r1", folderWatch(autoorganize.RootID))
+	e.ft.Notebook("nb", "Notes", "")
+	e.page("nb", "p1", "strokes_a.rm")
+	e.sweep()
+
+	// written offline three days ago, synced an hour ago
+	written := e.now.Add(-72 * time.Hour).Truncate(time.Millisecond)
+	e.page("nb", "p1", "strokes_ab.rm")
+	if err := e.ft.SetPageModified("nb", "p1", written); err != nil {
+		t.Fatal(err)
+	}
+	p := e.detect()
+	wantEvents(t, "feed", p.Feed, "edit nb/p1")
+	wantEvents(t, "pipeline", p.Pipeline, "edit nb/p1 r1")
+	for _, ev := range []Event{p.Feed[0], p.Pipeline[0]} {
+		if ev.WrittenAt == nil || !ev.WrittenAt.Equal(written) {
+			t.Fatalf("%s written_at = %v, want %v", ev.Kind, ev.WrittenAt, written)
+		}
+		if !ev.ChangedAt.Equal(e.now.Add(-time.Hour)) {
+			t.Fatalf("changed_at = %v, want the blob mtime", ev.ChangedAt)
+		}
+	}
+}
+
+func TestWrittenAtCappedAtTheBlobTimeAndOmittedWithoutModified(t *testing.T) {
+	e := newEnv(t)
+	e.ft.Notebook("nb", "Notes", "")
+	e.page("nb", "p1", "strokes_a.rm")
+	e.page("nb", "p2", "strokes_a.rm")
+	e.sweep()
+
+	e.page("nb", "p1", "strokes_ab.rm")
+	if err := e.ft.SetPageModified("nb", "p1", e.now.Add(time.Hour)); err != nil { // tablet clock ahead
+		t.Fatal(err)
+	}
+	e.page("nb", "p2", "text_todo.rm") // no modifed: older firmware
+	p := e.detect()
+	wantEvents(t, "feed", p.Feed, "edit nb/p1", "edit nb/p2")
+	for _, ev := range p.Feed {
+		switch ev.PageID {
+		case "p1":
+			if ev.WrittenAt == nil || !ev.WrittenAt.Equal(ev.ChangedAt) {
+				t.Fatalf("p1 written_at = %v, want capped at changed_at %v", ev.WrittenAt, ev.ChangedAt)
+			}
+		case "p2":
+			if ev.WrittenAt != nil {
+				t.Fatalf("p2 written_at = %v, want nil", ev.WrittenAt)
+			}
+			b, _ := json.Marshal(ev)
+			if regexp.MustCompile(`"written_at"`).Match(b) {
+				t.Fatalf("written_at not omitted: %s", b)
+			}
+		}
+	}
 }
 
 func TestJoiningDocEmitsTranscribeOnlyForEachPage(t *testing.T) {
@@ -795,13 +890,13 @@ func TestAdvanceDoesNotMutateInput(t *testing.T) {
 
 func TestEventJSONFieldNames(t *testing.T) {
 	at := time.Unix(0, 0).UTC()
-	b, err := json.Marshal(Event{TraceID: "t", Kind: KindOpen, PageOrder: []string{"p"}, BeforeHash: "b", AfterHash: "a", PDFHash: "x", PageID: "p", OpenedAt: &at, RuleID: "r", Prompt: "q", Model: "m"})
+	b, err := json.Marshal(Event{TraceID: "t", Kind: KindOpen, PageOrder: []string{"p"}, BeforeHash: "b", AfterHash: "a", PDFHash: "x", PageID: "p", WrittenAt: &at, OpenedAt: &at, RuleID: "r", Prompt: "q", Model: "m"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := map[string]any{}
 	json.Unmarshal(b, &m)
-	for _, k := range []string{"trace_id", "kind", "page_order", "user", "doc_id", "doc_name", "doc_path", "doc_type", "page_id", "page_index", "before_hash", "after_hash", "pdf_hash", "changed_at", "opened_at", "watched", "rule_id", "prompt", "model"} {
+	for _, k := range []string{"trace_id", "kind", "page_order", "user", "doc_id", "doc_name", "doc_path", "doc_type", "page_id", "page_index", "before_hash", "after_hash", "pdf_hash", "changed_at", "written_at", "opened_at", "watched", "rule_id", "prompt", "model"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("missing json key %q in %s", k, b)
 		}
@@ -809,7 +904,7 @@ func TestEventJSONFieldNames(t *testing.T) {
 	b, _ = json.Marshal(Event{Kind: KindPageDeleted})
 	m = map[string]any{}
 	json.Unmarshal(b, &m)
-	for _, k := range []string{"before_hash", "after_hash", "opened_at", "page_order", "rule_id"} {
+	for _, k := range []string{"before_hash", "after_hash", "written_at", "opened_at", "page_order", "rule_id"} {
 		if _, ok := m[k]; ok {
 			t.Errorf("optional key %q not omitted: %s", k, b)
 		}

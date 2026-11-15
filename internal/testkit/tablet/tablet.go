@@ -345,6 +345,24 @@ func (ft *Tablet) SetRedir(docID, pageID string, n int) error {
 	return ft.fail(fmt.Errorf("tablet: no page %q in %q", pageID, docID))
 }
 
+// SetPageModified sets the page's cPages "modifed" (the tablet's own write
+// time for the page, unix ms as a string, as the firmware writes it)
+func (ft *Tablet) SetPageModified(docID, pageID string, at time.Time) error {
+	d, err := ft.doc(docID)
+	if err != nil {
+		return ft.fail(err)
+	}
+	p := d.pages()
+	for _, m := range p {
+		if m["id"] == pageID {
+			m["modifed"] = strconv.FormatInt(at.UnixMilli(), 10)
+			d.setPages(p)
+			return nil
+		}
+	}
+	return ft.fail(fmt.Errorf("tablet: no page %q in %q", pageID, docID))
+}
+
 // UntagPage removes every pageTags entry of the page with that exact name
 func (ft *Tablet) UntagPage(docID, pageID, tag string) error {
 	d, err := ft.doc(docID)

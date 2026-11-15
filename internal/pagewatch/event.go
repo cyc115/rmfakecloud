@@ -48,7 +48,12 @@ type Event struct {
 	PDFHash    string `json:"pdf_hash,omitempty"`
 	// ChangedAt the page blob's write time; the open time for opens; the
 	// detection time for page_deleted
-	ChangedAt time.Time  `json:"changed_at"`
+	ChangedAt time.Time `json:"changed_at"`
+	// WrittenAt when the page was last written on the tablet (its cPages
+	// "modifed"), never after ChangedAt; on edit and transcribe_only events
+	// of pages that have it. The tablet uploads when it syncs, so offline
+	// writing reaches the server (ChangedAt) hours or days later.
+	WrittenAt *time.Time `json:"written_at,omitempty"`
 	OpenedAt  *time.Time `json:"opened_at,omitempty"`
 	// Watched the event belongs to a pipeline rule (rm-pages runs the LLM)
 	Watched bool   `json:"watched"`

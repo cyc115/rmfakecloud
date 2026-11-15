@@ -108,8 +108,10 @@ type docView struct {
 	snap    *autoorganize.DocSnap
 	ci      autoorganize.ContentInfo
 	trashed bool
-	path    string
-	docType string
+	// readable a trashed doc whose content could be read (live docs always are)
+	readable bool
+	path     string
+	docType  string
 	// order the page ids in order; each pipeline event gets its own copy
 	order []string
 }
@@ -268,7 +270,13 @@ func (d *detector) collectDocs() {
 		}
 		switch snap.Locate(s.Parent) {
 		case autoorganize.LocInTrash:
-			d.docs = append(d.docs, &docView{snap: s, trashed: true})
+			v := &docView{snap: s, trashed: true}
+			if s.PagesErr == "" && s.ContentHash != "" {
+				if ci := d.in.Content(s); ci.Readable() {
+					v.ci, v.path, v.docType, v.readable = ci, snap.PathName(id), docType(ci.FileType), true
+				}
+			}
+			d.docs = append(d.docs, v)
 			continue
 		case autoorganize.LocUnknown:
 			d.leftAlone[id] = true
@@ -328,6 +336,20 @@ func (d *detector) age(docID, ruleID string, p autoorganize.PageSnap) (time.Time
 }
 
 var errNoModTime = errors.New("no ModTime func")
+
+// writtenAt the page's tablet write time (cPages modifed), capped at the
+// blob's server write time at: a page cannot be written after it arrived,
+// so a later value is a wrong tablet clock. nil when the page has none.
+func writtenAt(p autoorganize.PageSnap, at time.Time) *time.Time {
+	if p.Modified <= 0 {
+		return nil
+	}
+	w := time.UnixMilli(p.Modified).UTC()
+	if w.After(at) {
+		w = at
+	}
+	return &w
+}
 
 // event a new event for a page of v; the caller sets the trace id once the
 // hashes are known
@@ -421,6 +443,11 @@ func (d *detector) feed() {
 	}
 	for _, v := range d.docs {
 		if v.trashed {
+			// writing on a page and trashing the doc before the next sweep
+			// is still writing: edits only, no opens
+			if v.readable {
+				d.feedEdits(v)
+			}
 			continue
 		}
 		d.feedOpen(v)
@@ -521,8 +548,12 @@ func (d *detector) feedOpen(v *docView) {
 	d.onAccept(ev.TraceID, func(s *State) { s.Opened[id] = cur })
 }
 
-// feedEdits an edit per page whose hash differs from the feed baseline
+// feedEdits an edit per page whose hash differs from the feed baseline. In a
+// trashed doc a page with no baseline counts only when it is new writing: the
+// doc is new this sweep or the blob is newer than the doc's first sighting
+// (the first run baselines no trashed doc, so old trash never floods the feed).
 func (d *detector) feedEdits(v *docView) {
+	seen, wasSeen := d.base.Seen[v.snap.ID]
 	for _, p := range v.snap.Pages {
 		key := pageKey(v.snap.ID, p.ID)
 		prev := d.base.Feed[key]
@@ -533,7 +564,11 @@ func (d *detector) feedEdits(v *docView) {
 		if !ok {
 			continue
 		}
+		if v.trashed && prev == "" && wasSeen && !at.After(seen) {
+			continue
+		}
 		ev := d.event(KindEdit, v, p.ID, at)
+		ev.WrittenAt = writtenAt(p, at)
 		ev.PageIndex, ev.BeforeHash, ev.AfterHash = p.Index, prev, p.Hash
 		ev.TraceID = TraceID("feed", "edit", v.snap.ID, p.ID, prev, p.Hash)
 		ev.KnownTags = d.knownTags()
@@ -812,6 +847,7 @@ func (d *detector) ruleDoc(r *automation.Rule, base *RuleState, held []string, v
 func (d *detector) pageChange(kind string, r *automation.Rule, v *docView, p autoorganize.PageSnap, prev string, at time.Time) string {
 	ev := d.pipelineEvent(kind, r, v, p.ID, at)
 	ev.PageIndex, ev.AfterHash = p.Index, p.Hash
+	ev.WrittenAt = writtenAt(p, at)
 	if kind == KindEdit {
 		ev.BeforeHash = prev
 	}

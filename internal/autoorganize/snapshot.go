@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,6 +58,9 @@ type PageSnap struct {
 	Hash string
 	// Index position in cPages order, from 0
 	Index int
+	// Modified the tablet's own write time of the page (cPages "modifed"),
+	// unix ms; 0 when the blob gives none (older firmware, PDF pages)
+	Modified int64
 }
 
 // IsFolder a collection
@@ -157,7 +161,7 @@ func (s *Snapshot) AttachPages(content func(*DocSnap) ContentInfo) {
 			continue
 		}
 		for i, id := range ci.PageOrder {
-			d.Pages = append(d.Pages, PageSnap{ID: id, Hash: d.pageHashes[id], Index: i})
+			d.Pages = append(d.Pages, PageSnap{ID: id, Hash: d.pageHashes[id], Index: i, Modified: ci.PageModified[id]})
 		}
 	}
 }
@@ -356,11 +360,16 @@ type ContentInfo struct {
 	// DocTags document tag (NormalizeTag) → when it was applied, unix ms from
 	// the tablet's clock (0 = not given, or a plain-string tag)
 	DocTags map[string]int64 `json:"docTags,omitempty"`
+	// PageModified page id → the page's cPages "modifed", unix ms from the
+	// tablet's clock: when the page was last written on the tablet, which
+	// can be days before the blob reaches the server (offline writing).
+	// Pages without the field are absent.
+	PageModified map[string]int64 `json:"pageModified,omitempty"`
 }
 
 // contentParseVersion bump when ParseContent starts reading more fields
-// (11: pageTags, 12: tags[].timestamp)
-const contentParseVersion = 12
+// (11: pageTags, 12: tags[].timestamp, 13: cPages modifed)
+const contentParseVersion = 13
 
 // Readable the blob was decoded
 func (c *ContentInfo) Readable() bool {
@@ -531,7 +540,29 @@ func ParseContent(b []byte) ContentInfo {
 	}
 	info.PageOrder = order
 	info.Redir = redirMap(raw, order)
+	info.PageModified = pageModified(raw)
 	return info
+}
+
+// pageModified the cPages pages' "modifed" (sic, the firmware's spelling):
+// unix ms as a string or a number; missing or non-positive values are left out
+func pageModified(raw map[string]any) map[string]int64 {
+	cp, _ := raw["cPages"].(map[string]any)
+	items, _ := cp["pages"].([]any)
+	var out map[string]int64
+	for _, it := range items {
+		p, _ := it.(map[string]any)
+		id, _ := p["id"].(string)
+		ms := msOf(p["modifed"])
+		if id == "" || ms <= 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string]int64{}
+		}
+		out[id] = ms
+	}
+	return out
 }
 
 // pageOrder the ids of the cPages pages that are not deleted, by idx.value
@@ -716,6 +747,18 @@ func int64Of(v any) int64 {
 		return int64(n)
 	}
 	return 0
+}
+
+// msOf int64Of that also reads a decimal string ("modifed" is one)
+func msOf(v any) int64 {
+	if str, ok := v.(string); ok {
+		i, err := strconv.ParseInt(strings.TrimSpace(str), 10, 64)
+		if err != nil {
+			return 0
+		}
+		return i
+	}
+	return int64Of(v)
 }
 
 // ContentReader opens a blob by hash
