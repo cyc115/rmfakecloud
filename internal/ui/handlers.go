@@ -30,6 +30,7 @@ const (
 	ui10                = " [10] "
 	useridParam         = "userid"
 	cookieName          = ".Authrmfakecloud"
+	trashParent         = "trash"
 )
 
 func userID(c *gin.Context) string {
@@ -325,6 +326,17 @@ func (app *ReactAppWrapper) deleteDocument(c *gin.Context) {
 	uid := userID(c)
 	docid := c.Param("docid")
 	backend := app.getBackend(c)
+
+	if viaAPIToken(c) {
+		// agents never remove outright: the Trash, restorable from the tablet
+		if err := backend.UpdateDocument(uid, docid, "", trashParent); err != nil {
+			badReq(c, err.Error())
+			return
+		}
+		backend.Sync(uid)
+		c.JSON(http.StatusOK, gin.H{"trashed": docid})
+		return
+	}
 
 	err := backend.DeleteDocument(uid, docid)
 	if err != nil {

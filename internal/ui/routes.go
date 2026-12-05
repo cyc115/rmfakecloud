@@ -75,16 +75,13 @@ func (app *ReactAppWrapper) RegisterRoutes(router *gin.Engine) {
 	auth.POST("profile", app.changePassword)
 	// auth.POST("changeEmail", app.changePassword)
 
-	auth.GET("documents", app.listDocuments)
-	auth.GET("documents/:docid", app.getDocument)
-	auth.POST("documents/upload", app.createDocument)
-
-	//move, rename
-	auth.DELETE("documents/:docid", app.deleteDocument)
-	auth.PUT("documents", app.updateDocument)
-	auth.POST("folders", app.createFolder)
 	auth.GET("documents/:docid/metadata", app.getDocumentMetadata)
-	app.registerDocTagsRoute(auth)
+
+	// the documents API: the web login or the AUTOMATION_API_TOKEN (agents);
+	// with the token, DELETE moves to the Trash instead of removing
+	docs := r.Group("")
+	docs.Use(app.automationAuth())
+	app.registerDocumentRoutes(docs)
 
 	// integrations
 	auth.GET("integrations", app.listIntegrations)
