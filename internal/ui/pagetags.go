@@ -185,3 +185,44 @@ func (app *ReactAppWrapper) applyPageTags(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"added": added})
 	}
 }
+
+// maxSavePageBody a page's .rm, base64 in JSON: real pages are well under a
+// few MB; this caps what one request can make the server buffer
+const maxSavePageBody = 32 << 20
+
+type savePageReq struct {
+	DocID    string `json:"doc_id" binding:"required"`
+	PageID   string `json:"page_id" binding:"required"`
+	BaseHash string `json:"base_hash" binding:"required"`
+	// RM the new .rm file, standard base64
+	RM []byte `json:"rm" binding:"required"`
+}
+
+// savePage POST pages/save: rm-pages wrote ink on a page; the page's .rm is
+// replaced only if it is still the blob rm-pages read (base_hash), else 409
+func (app *ReactAppWrapper) savePage(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSavePageBody)
+	var req savePageReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, viewmodel.NewErrorResponse("body too large"))
+			return
+		}
+		badReq(c, "body must be {doc_id, page_id, base_hash, rm: base64}")
+		return
+	}
+	hash, err := app.organizer.SavePage(userID(c), req.DocID, req.PageID, req.BaseHash, req.RM)
+	switch {
+	case errors.Is(err, autoorganize.ErrNotRM):
+		badReq(c, err.Error())
+	case errors.Is(err, autoorganize.ErrVanished), errors.Is(err, autoorganize.ErrNoPage):
+		c.AbortWithStatusJSON(http.StatusNotFound, viewmodel.NewErrorResponse(err.Error()))
+	case errors.Is(err, autoorganize.ErrPageChanged):
+		c.AbortWithStatusJSON(http.StatusConflict, viewmodel.NewErrorResponse(err.Error()))
+	case err != nil:
+		app.autoOrganizeError(c, err)
+	default:
+		c.JSON(http.StatusOK, gin.H{"hash": hash})
+	}
+}
