@@ -58,11 +58,16 @@ async function open(label, search, expectPage) {
   const t0 = Date.now();
   await p.goto(`${base}/documents/${doc}${search}`);
   // drawn: the page canvas exists with a size and the page field shows the page
-  await p.waitForFunction((want) => {
-    const c = document.querySelector(".react-pdf__Page canvas");
-    const f = document.querySelector('input[aria-label="Page number"]');
-    return !!(c && c.width > 0 && (!want || (f && f.value === String(want))));
-  }, expectPage, { timeout: 120000, polling: 100 });
+  let waitErr = null;
+  try {
+    await p.waitForFunction((want) => {
+      const c = document.querySelector(".react-pdf__Page canvas");
+      const f = document.querySelector('input[aria-label="Page number"]');
+      return !!(c && c.width > 0 && (!want || (f && f.value === String(want))));
+    }, expectPage, { timeout: Number(process.env.TIMEOUT_MS || 60000), polling: 100 });
+  } catch (e) {
+    waitErr = `not drawn: ${e.message.split("\n")[0]} (url ${p.url()}, text ${JSON.stringify((await p.innerText("body").catch(() => "")).slice(0, 200))})`;
+  }
   // let the canvas paint
   await p.waitForTimeout(300);
   const ms = Date.now() - t0;
@@ -70,7 +75,8 @@ async function open(label, search, expectPage) {
   const shot = `${out}/${label}.png`;
   await p.screenshot({ path: shot });
   const r = { label, ms, mb: +(bytes / 1e6).toFixed(2), docReqs, statuses: [...new Set(statuses)].join(","), shownPage: shown, shot };
-  if (expectPage && shown !== expectPage) { r.error = `expected page ${expectPage}, viewer shows ${shown}`; failed = true; }
+  if (waitErr) { r.error = waitErr; failed = true; }
+  else if (expectPage && shown !== expectPage) { r.error = `expected page ${expectPage}, viewer shows ${shown}`; failed = true; }
   results.push(r);
   console.log(JSON.stringify(r));
   await p.close();
