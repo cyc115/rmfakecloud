@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useHistory, useLocation } from "react-router-dom";
 import { parsePageParam, clampPage, withPageParam, parsePageInput } from "./pageParam";
 import { pageTagsAt, taggedPages } from "./docTags";
+import { readLocalPage, writeLocalPage, resumePage } from "./viewPosition";
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
@@ -50,19 +51,53 @@ export default function FileViewer({ file, onSelect }) {
     setPage(n);
     history.replace({ search: withPageParam(history.location.search, n) });
   };
+  // Without ?page= the viewer resumes where this document was last looked at
+  // (web viewer on any browser, or the tablet, whichever is newer).
+  // resume: undefined while asking, then a page or null (page 1).
+  const fromUrl = useRef(wantedPage.current !== null);
+  const [resume, setResume] = useState(fromUrl.current ? null : undefined);
+  useEffect(() => {
+    if (fromUrl.current) return;
+    let live = true;
+    const local = readLocalPage(file.id);
+    const settle = (server) => { if (live) setResume((r) => (r === undefined ? resumePage(server, local) : r)); };
+    // a slow answer must not hold the page back for long
+    const timer = setTimeout(() => settle(null), 2000);
+    apiservice.getViewPosition(file.id).then(settle).catch(() => settle(null));
+    return () => { live = false; clearTimeout(timer); };
+  }, [file.id]);
+  const pdfRef = useRef(null);
+  const [numPages, setNumPages] = useState(null);
   const onLoadSuccess = (pdf) => {
-    setPages(pdf.numPages);
-    setLoaded(true);
-    if (wantedPage.current === null) {
-      setPage(1);
-      return;
-    }
-    const n = clampPage(wantedPage.current, pdf.numPages);
+    pdfRef.current = pdf;
+    setNumPages(pdf.numPages);
+  };
+  // first page once both the page count and the resume page are known
+  useEffect(() => {
+    if (loaded || numPages === null || resume === undefined) return;
+    const want = fromUrl.current ? wantedPage.current : resume;
+    const n = clampPage(want ?? 1, numPages);
+    setPages(numPages);
     setPage(n);
-    if (n !== wantedPage.current) {
+    setLoaded(true);
+    if (want !== null && n !== wantedPage.current) {
       history.replace({ search: withPageParam(history.location.search, n) });
     }
-  };
+  }, [numPages, resume, loaded, history]);
+  // remember the page shown: here at once, on the server after a pause
+  useEffect(() => {
+    if (!loaded) return;
+    writeLocalPage(file.id, page);
+    const timer = setTimeout(() => { apiservice.putViewPosition(file.id, page).catch(() => {}); }, 800);
+    return () => clearTimeout(timer);
+  }, [file.id, page, loaded]);
+  // fetch the neighbours' data ahead of time (range requests), so paging is instant
+  useEffect(() => {
+    if (!loaded || !pdfRef.current) return;
+    for (const n of [page + 1, page - 1]) {
+      if (n >= 1 && n <= pages) pdfRef.current.getPage(n).catch(() => {});
+    }
+  }, [page, pages, loaded]);
   // the page field: a draft while typing, committed on Enter or blur
   const [draft, setDraft] = useState(String(page));
   useEffect(() => { setDraft(String(page)); }, [page]);
@@ -139,9 +174,14 @@ export default function FileViewer({ file, onSelect }) {
       .catch(() => {})
   }
 
+  // Range loading: the server answers with Content-Length and Accept-Ranges,
+  // so pdf.js reads the cross-reference table and then only the objects of the
+  // pages it draws, instead of downloading the whole file first.
   let options = useMemo(()=> {
     return {
-      worker: new pdfjs.PDFWorker()
+      worker: new pdfjs.PDFWorker(),
+      disableStream: true,
+      disableAutoFetch: true,
     }
   },[pdfjs])
 

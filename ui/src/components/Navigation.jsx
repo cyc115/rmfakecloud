@@ -53,6 +53,11 @@ const NavigationBar = () => {
                     Automation
                   </Nav.Link>
                 </Nav.Item>
+                <Nav.Item>
+                  <Nav.Link as={NavLink} to="/about" eventKey="/about">
+                    About
+                  </Nav.Link>
+                </Nav.Item>
 				{ isAdmin() &&
 
 					<Nav.Item>

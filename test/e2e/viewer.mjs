@@ -4,7 +4,7 @@
 // screenshot, then (RESUME=1) reopens the document without ?page= to check the
 // viewer resumes on the last page.
 //
-//   RMFC_URL=http://remarkable.svc RMFC_JWT_SECRET=... RMFC_USER=mike \
+//   RMFC_URL=http://remarkable.svc RMFC_JWT_SECRET=... RMFC_USER=admin \
 //   DOC=<id> PAGE=60 OUT=/tmp/viewer node test/e2e/viewer.mjs
 //
 // RMFC_JWT_SECRET is the server's JWT_SECRET_KEY: the script signs a web login
@@ -15,7 +15,7 @@ import fs from "node:fs";
 
 const base = (process.env.RMFC_URL || "http://remarkable.svc").replace(/\/$/, "");
 const secret = (process.env.RMFC_JWT_SECRET || "").trim();
-const user = process.env.RMFC_USER || "mike";
+const user = process.env.RMFC_USER || "admin";
 const doc = process.env.DOC;
 const page = Number(process.env.PAGE || 1);
 const out = process.env.OUT || "/tmp/viewer";
@@ -82,13 +82,50 @@ async function open(label, search, expectPage) {
   const r = { label, apiErrors: apiErrors.slice(0, 8), ms, mb: +(bytes / 1e6).toFixed(2), docReqs, statuses: [...new Set(statuses)].join(","), shownPage: shown, shot };
   if (waitErr) { r.error = waitErr; failed = true; }
   else if (expectPage && shown !== expectPage) { r.error = `expected page ${expectPage}, viewer shows ${shown}`; failed = true; }
+  // paging: Next, until the next page is drawn (its data was prefetched)
+  if (!waitErr && label === "open-1" && shown && shown < 9999) {
+    const t1 = Date.now();
+    await p.click('button[aria-label="Next page"]');
+    try {
+      await p.waitForFunction((want) => {
+        const c = document.querySelector(".react-pdf__Page canvas");
+        const f = document.querySelector('input[aria-label="Page number"]');
+        return !!(c && c.width > 0 && f && f.value === String(want) && !document.querySelector(".react-pdf__Page__canvas + .react-pdf__message"));
+      }, shown + 1, { timeout: 30000, polling: 50 });
+      await p.waitForTimeout(150);
+      r.nextMs = Date.now() - t1;
+      lastShown = shown + 1;
+      await p.screenshot({ path: `${out}/next.png` });
+    } catch (e) { r.error = `next page not drawn: ${e.message.split("\n")[0]}`; failed = true; }
+  }
   results.push(r);
   console.log(JSON.stringify(r));
   await p.close();
 }
 
+// the phone lands on the documents, not the About page
+{
+  const p = await ctx.newPage();
+  await p.goto(`${base}/`);
+  let landed = null;
+  try {
+    await p.waitForURL(/\/documents/, { timeout: 15000 });
+    await p.waitForSelector(".breadcrumbs, [class*=breadcrumb]", { timeout: 15000 });
+    landed = new URL(p.url()).pathname;
+  } catch (e) { landed = `stayed on ${p.url()}`; failed = true; }
+  await p.screenshot({ path: `${out}/landing.png` });
+  const about = await p.locator("text=Welcome to your own reMarkable Cloud").count();
+  const r = { label: "landing", landed, aboutShown: about > 0, shot: `${out}/landing.png` };
+  if (about > 0) { r.error = "About page shown on the phone"; failed = true; }
+  results.push(r);
+  console.log(JSON.stringify(r));
+  await p.close();
+}
+
+// last page shown, for the resume check (Next moves it on)
+let lastShown = page;
 for (let i = 1; i <= runs; i++) await open(`open-${i}`, `?page=${page}`, page);
-if (process.env.RESUME === "1") await open("resume", "", page);
+if (process.env.RESUME === "1") await open("resume", "", lastShown);
 await browser.close();
 fs.writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2));
 process.exit(failed ? 1 : 0);

@@ -20,6 +20,8 @@ type backend15 struct {
 	// rmPagesURL base URL of rm-pages; empty keeps the old exporter only
 	rmPagesURL string
 	httpClient *http.Client
+	// pdfs rendered viewer PDFs (see pdfview.go); nil-safe via newBackend15
+	pdfs *pdfCache
 }
 
 func (b *backend15) GetDocumentTree(uid string) (tree *viewmodel.DocumentTree, err error) {
@@ -64,10 +66,16 @@ func (b *backend15) Sync(uid string) {
 // exportPDF renders through rm-pages when configured, then the old exporter,
 // then the document's raw PDF payload.
 func (b *backend15) exportPDF(uid, docid string) (io.ReadCloser, error) {
+	r, _, err := b.exportPDFFrom(uid, docid)
+	return r, err
+}
+
+// exportPDFFrom as exportPDF; rendered: the PDF came from rm-pages
+func (b *backend15) exportPDFFrom(uid, docid string) (io.ReadCloser, bool, error) {
 	if b.rmPagesURL != "" {
 		r, err := renderDoc(context.Background(), b.rmPagesURL, b.httpClient, b.blobHandler, uid, docid)
 		if err == nil {
-			return r, nil
+			return r, true, nil
 		}
 		if errors.Is(err, errUnreadablePages) || errors.Is(err, errBusy) {
 			log.WithFields(log.Fields{"stage": "render", "doc_id": docid}).Warn("viewer: rm-pages not used: ", err)
@@ -84,7 +92,7 @@ func (b *backend15) exportPDF(uid, docid string) (io.ReadCloser, error) {
 			return struct {
 				io.Reader
 				io.Closer
-			}{br, r}, nil
+			}{br, r}, false, nil
 		} else {
 			r.Close()
 			err = perr
@@ -92,7 +100,7 @@ func (b *backend15) exportPDF(uid, docid string) (io.ReadCloser, error) {
 	}
 	if raw, rerr := rawPayload(b.blobHandler, uid, docid); rerr == nil {
 		log.WithFields(log.Fields{"doc_id": docid}).Warn("viewer: old exporter failed, sending the raw payload: ", err)
-		return raw, nil
+		return raw, false, nil
 	}
-	return nil, err
+	return nil, false, err
 }

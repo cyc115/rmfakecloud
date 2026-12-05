@@ -1,4 +1,6 @@
 import Container from "react-bootstrap/Container";
+import { Redirect } from "react-router-dom";
+import useIsMobile from "../../hooks/useIsMobile";
 
 const Home = () => {
   return (
@@ -71,6 +73,13 @@ const Home = () => {
       </main>
     </Container>
   );
+};
+
+// Landing "/": phones go straight to the documents; the About page stays at
+// /about (menu) and is still the desktop landing page.
+export const Landing = () => {
+  const isMobile = useIsMobile();
+  return isMobile ? <Redirect to="/documents" /> : <Home />;
 };
 
 export default Home;

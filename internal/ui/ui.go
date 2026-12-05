@@ -112,6 +112,7 @@ func New(cfg *config.Config,
 		blobHandler: blobHandler,
 		h:           h,
 		rmPagesURL:  cfg.RMPagesURL,
+		pdfs:        newPDFCache(pdfCacheBytes),
 	}
 	backend10 := &backend10{
 		documentHandler: docHandler,

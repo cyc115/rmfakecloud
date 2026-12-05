@@ -273,6 +273,17 @@ func (app *ReactAppWrapper) getDocument(c *gin.Context) {
 	log.Info("exporting ", docid, " as ", exportType)
 	backend := app.getBackend(c)
 
+	if v, ok := backend.(pdfViewer); ok && exportType == "pdf" {
+		p, err := v.ViewPDF(uid, docid)
+		if err != nil {
+			log.Error(err)
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		servePDF(c, p)
+		return
+	}
+
 	reader, err := backend.Export(uid, docid, exportType, exportOption)
 	if err != nil {
 		log.Error(err)
