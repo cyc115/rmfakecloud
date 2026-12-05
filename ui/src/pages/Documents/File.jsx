@@ -4,7 +4,7 @@ import { parsePageParam, clampPage, withPageParam, parsePageInput } from "./page
 import { pageTagsAt, taggedPages } from "./docTags";
 import { readLocalPage, writeLocalPage, resumePage } from "./viewPosition";
 import { swipeStep } from "./scrub";
-import PageScrubber from "./PageScrubber";
+import MobileReader from "./MobileReader";
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
@@ -181,9 +181,10 @@ export default function FileViewer({ file, onSelect }) {
       setHeight(event[0].contentBoxSize[0].blockSize);
     });
 
+    if (!parent.current) return;
     resizeObserver.observe(parent.current);
     return () => resizeObserver.disconnect();
-  }, []);
+  }, [isMobile]);
 
   // TODO: add loading and error handling
   const triggerDownload = (blob, filename) => {
@@ -218,6 +219,18 @@ export default function FileViewer({ file, onSelect }) {
       disableAutoFetch: true,
     }
   },[pdfjs])
+
+  // phones: the full-screen reader (bars on tap, swipe, scrubber, tag chips)
+  if (isMobile && file) {
+    return (
+      <MobileReader file={file} page={page} pages={pages} loaded={loaded} goTo={goTo}
+        documentProps={{ file: downloadUrl, onLoadSuccess, options }}
+        onBack={() => onSelect(file.parent && file.parent.level >= 0 ? file.parent : { id: "root" })}
+        docTagList={docTagList} pageTags={pageTags} pageId={pageId} tagged={tagged}
+        editTags={editTags} busy={busy} suggest={suggest}
+        onDownloadPdf={onDownloadPdf} onDownloadRmdoc={onDownloadRmdoc} />
+    );
+  }
 
   return (
     <>
@@ -292,9 +305,6 @@ export default function FileViewer({ file, onSelect }) {
             />}
           </Document>
         </div>
-      )}
-      {loaded && isMobile && (
-        <PageScrubber page={page} pages={pages} ticks={tagged.map((p) => p.page)} onCommit={goTo} />
       )}
     </>
   );
