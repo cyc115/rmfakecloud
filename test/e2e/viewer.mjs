@@ -19,6 +19,7 @@ const user = process.env.RMFC_USER || "admin";
 const doc = process.env.DOC;
 const page = Number(process.env.PAGE || 1);
 const out = process.env.OUT || "/tmp/viewer";
+const out_dir = out;
 const runs = Number(process.env.RUNS || 2);
 // LTE-ish link: 20 Mbit/s down, 5 up, 60 ms RTT
 const net = { offline: false, latency: 60, downloadThroughput: 20e6 / 8, uploadThroughput: 5e6 / 8 };
@@ -98,9 +99,74 @@ async function open(label, search, expectPage) {
       await p.screenshot({ path: `${out}/next.png` });
     } catch (e) { r.error = `next page not drawn: ${e.message.split("\n")[0]}`; failed = true; }
   }
+  if (!r.error && label === "open-1" && process.env.TOUCH !== "0") {
+    try { Object.assign(r, await touchChecks(p, cdp, lastShown)); lastShown = r.touchEndPage; }
+    catch (e) { r.error = `touch: ${e.message.split("\n")[0]}`; failed = true; }
+  }
+  if (!r.error) lastShown = await field(p).catch(() => lastShown);
+  // stay a moment, as a reader would, so the page is saved
+  await p.waitForTimeout(1200);
   results.push(r);
   console.log(JSON.stringify(r));
   await p.close();
+}
+
+const field = (p) => p.$eval('input[aria-label="Page number"]', (e) => Number(e.value));
+const waitPage = (p, n) => p.waitForFunction((want) => {
+  const c = document.querySelector(".react-pdf__Page canvas");
+  const f = document.querySelector('input[aria-label="Page number"]');
+  return !!(c && c.width > 0 && f && f.value === String(want));
+}, n, { timeout: 30000, polling: 50 });
+
+// swipe left/right on the page, then tap and drag the scrubber
+async function touchChecks(p, cdp, start) {
+  const out = {};
+  const area = await p.locator('[data-testid="page-area"]').boundingBox();
+  const y = area.y + Math.min(area.height, 600) / 2;
+  const swipe = async (x0, x1) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+    for (let i = 1; i <= 5; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((x1 - x0) * i) / 5, y: y + i }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  let t = Date.now();
+  await swipe(area.x + area.width * 0.8, area.x + area.width * 0.2); // left: next
+  await waitPage(p, start + 1);
+  out.swipeNextMs = Date.now() - t;
+  await swipe(area.x + area.width * 0.2, area.x + area.width * 0.8); // right: previous
+  await waitPage(p, start);
+  await swipe(area.x + area.width * 0.5, area.x + area.width * 0.45); // too short: nothing
+  await p.waitForTimeout(300);
+  if (await field(p) !== start) throw new Error("a short swipe changed the page");
+
+  const bar = await p.locator('[data-testid="page-scrubber"]').boundingBox();
+  const by = bar.y + bar.height / 2, bx = bar.x + bar.width / 2;
+  await p.mouse.click(bar.x + 30, by); // tap: nothing
+  await p.waitForTimeout(300);
+  if (await field(p) !== start) throw new Error("a tap on the scrubber changed the page");
+  // coarse drag: the page does not change until release
+  await p.mouse.move(bx, by);
+  await p.mouse.down();
+  for (let i = 1; i <= 8; i++) await p.mouse.move(bx + i * 8, by);
+  const bubble = await p.locator('[data-testid="scrub-bubble"]').innerText();
+  await p.screenshot({ path: `${out_dir}/scrub-drag.png` });
+  if (await field(p) !== start) throw new Error("page changed during the drag");
+  await p.mouse.up();
+  const target = Number(bubble.split("/")[0]);
+  t = Date.now();
+  await waitPage(p, target);
+  out.scrubTo = target; out.scrubMs = Date.now() - t;
+  // fine drag: finger 100 px above the bar, 48 px = 2 pages
+  await p.mouse.move(bx, by);
+  await p.mouse.down();
+  await p.mouse.move(bx + 4, by - 100);
+  await p.mouse.move(bx, by - 100);
+  for (let i = 1; i <= 6; i++) await p.mouse.move(bx + i * 8, by - 100);
+  await p.mouse.up();
+  await waitPage(p, target + 2);
+  out.fineStep = 2;
+  await p.screenshot({ path: `${out_dir}/after-scrub.png` });
+  out.touchEndPage = target + 2;
+  return out;
 }
 
 // the phone lands on the documents, not the About page
@@ -122,10 +188,18 @@ async function open(label, search, expectPage) {
   await p.close();
 }
 
+// the run moves this document's remembered page: put it back afterwards
+const api = await ctx.newPage();
+await api.goto(`${base}/documents`);
+const before = await api.evaluate((d) => fetch(`/ui/api/documents/${d}/position`).then((r) => r.json()), doc);
+
 // last page shown, for the resume check (Next moves it on)
 let lastShown = page;
 for (let i = 1; i <= runs; i++) await open(`open-${i}`, `?page=${page}`, page);
 if (process.env.RESUME === "1") await open("resume", "", lastShown);
+if (before && before.source !== "none") {
+  await api.evaluate(([d, n]) => fetch(`/ui/api/documents/${d}/position`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: n }) }), [doc, before.page]);
+}
 await browser.close();
 fs.writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2));
 process.exit(failed ? 1 : 0);

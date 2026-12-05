@@ -182,10 +182,12 @@ class ApiServices {
       method: "GET",
     }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
   }
-  // remember the page the viewer shows (1-based)
-  putViewPosition(id, page) {
+  // remember the page the viewer shows (1-based); keepalive: still sent while
+  // the tab closes
+  putViewPosition(id, page, keepalive = false) {
     return fetch(`${constants.ROOT_URL}/documents/${encodeURIComponent(id)}/position`, {
       method: "PUT",
+      keepalive,
       headers: this.header(),
       body: JSON.stringify({ page }),
     }).then((r) => (r.ok ? null : Promise.reject(r.status)));
