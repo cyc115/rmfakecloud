@@ -14,7 +14,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 const base = (process.env.RMFC_URL || "http://remarkable.svc").replace(/\/$/, "");
-const secret = process.env.RMFC_JWT_SECRET;
+const secret = (process.env.RMFC_JWT_SECRET || "").trim();
 const user = process.env.RMFC_USER || "mike";
 const doc = process.env.DOC;
 const page = Number(process.env.PAGE || 1);
