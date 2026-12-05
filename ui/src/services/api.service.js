@@ -176,6 +176,21 @@ class ApiServices {
     });
   }
 
+  // where to reopen a document: {page, source: web|tablet|none, at}
+  getViewPosition(id) {
+    return fetch(`${constants.ROOT_URL}/documents/${encodeURIComponent(id)}/position`, {
+      method: "GET",
+    }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+  }
+  // remember the page the viewer shows (1-based)
+  putViewPosition(id, page) {
+    return fetch(`${constants.ROOT_URL}/documents/${encodeURIComponent(id)}/position`, {
+      method: "PUT",
+      headers: this.header(),
+      body: JSON.stringify({ page }),
+    }).then((r) => (r.ok ? null : Promise.reject(r.status)));
+  }
+
   // add and remove tags by hand: the document's (no pageId) or one page's; answers like documentTags
   editDocumentTags(id, { pageId, add = [], remove = [] }) {
     return fetch(`${constants.ROOT_URL}/documents/${encodeURIComponent(id)}/tags`, {

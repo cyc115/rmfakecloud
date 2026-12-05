@@ -52,7 +52,7 @@ func newViewBackend(t *testing.T, url string) (*backend15, *tablet.Tablet) {
 	if err := tablet.RegisterUser(st, "mike", true); err != nil {
 		t.Fatal(err)
 	}
-	return &backend15{blobHandler: st, rmPagesURL: url}, tablet.New(t, st, "mike")
+	return &backend15{blobHandler: st, rmPagesURL: url, pdfs: newPDFCache(pdfCacheBytes)}, tablet.New(t, st, "mike")
 }
 
 func export(t *testing.T, b *backend15, id string) (string, error) {

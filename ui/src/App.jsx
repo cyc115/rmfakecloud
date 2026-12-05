@@ -10,7 +10,7 @@ import Navigationbar from "./components/Navigation";
 import PasscodeResets from "./components/PasscodeResets";
 
 import Login from "./pages/Login";
-import Home from "./pages/Home";
+import Home, { Landing } from "./pages/Home";
 import Connect from "./pages/Connect";
 import Documents from "./pages/Documents";
 import Integrations from "./pages/Integrations";
@@ -45,7 +45,8 @@ export default function App() {
             <PasscodeResets />
             <div style={{flex: "1 1 auto", minHeight: 0, overflow: "auto"}}>
               <Switch>
-                <PrivateRoute exact path="/" component={Home} />
+                <PrivateRoute exact path="/" component={Landing} />
+                <PrivateRoute path="/about" component={Home} />
                 <PrivateRoute path="/documents/:itemId?" component={Documents} />
                 <PrivateRoute path="/connect" component={Connect} />
                 <PrivateRoute path="/pair/app" component={Connect} />

@@ -2604,7 +2604,7 @@
       "get": {
         "operationId": "exportDocument",
         "summary": "Download a document as PDF or .rmdoc",
-        "description": "Streams one document. `type=pdf` (default) renders it as a PDF (through rm-pages when configured, else the built-in exporter; slow for long notebooks, seconds per page). `type=rmdoc` is the raw reMarkable archive (zip of `.metadata`, `.content` and one v6 `.rm` per page, named `<docid>/<pageid>.rm`): the way to read a page's exact ink, e.g. to compute its sha256 for `POST /ui/api/automation/pages/save`. Any other value gives the built-in PDF export. Read-only.",
+        "description": "Streams one document. `type=pdf` (default) renders it as a PDF (through rm-pages when configured, else the built-in exporter). The PDF is kept in memory keyed by the document's page hashes, so only the first open after a sync renders; it is served with `Content-Length`, `Accept-Ranges: bytes`, a content `ETag` and `Cache-Control: private, no-cache`: send `Range: bytes=a-b` for part of the file (206) and `If-None-Match` to get 304 when it did not change. The web viewer uses this to fetch only the pages it shows. `type=rmdoc` is the raw reMarkable archive (zip of `.metadata`, `.content` and one v6 `.rm` per page, named `<docid>/<pageid>.rm`): the way to read a page's exact ink, e.g. to compute its sha256 for `POST /ui/api/automation/pages/save`. Any other value gives the built-in PDF export. Read-only.",
         "tags": [
           "documents"
         ],
@@ -2621,8 +2621,14 @@
         ],
         "responses": {
           "200": {
-            "description": "The file (PDF or zip)",
+            "description": "The file: application/pdf for type=pdf, a zip for rmdoc",
             "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/pdf"
+                }
+              },
               "application/octet-stream": {
                 "schema": {
                   "type": "string",
@@ -2646,6 +2652,23 @@
                 }
               }
             }
+          },
+          "206": {
+            "description": "The requested byte range of the PDF (type=pdf with a Range header)",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/pdf"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the If-None-Match ETag still matches (type=pdf)"
+          },
+          "416": {
+            "description": "Range not satisfiable (type=pdf)"
           }
         },
         "parameters": [
@@ -2673,6 +2696,26 @@
               "default": "pdf"
             },
             "example": "rmdoc"
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "description": "Byte range of the PDF (type=pdf only), e.g. bytes=0-65535",
+            "schema": {
+              "type": "string"
+            },
+            "example": "bytes=0-65535"
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "ETag from an earlier response (type=pdf only)",
+            "schema": {
+              "type": "string"
+            },
+            "example": "\"3f2a9c0d1e4b5a6978c0d1e2f3a4b5c6\""
           }
         ]
       },
@@ -7806,6 +7849,153 @@
           }
         ]
       }
+    },
+    "/ui/api/documents/{docid}/position": {
+      "get": {
+        "operationId": "getViewPosition",
+        "summary": "Where to reopen a document",
+        "description": "The page the web viewer should open the document at: the newer of the last page shown in the web viewer (any browser, per user) and the tablet's own last opened page (.metadata lastOpened/lastOpenedPage). The viewer uses it when the URL has no ?page=. Read-only, cheap (reads the cached tree and a small JSON file).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document or folder id (uuid)",
+            "schema": {
+              "type": "string"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Position",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewPosition"
+                },
+                "example": {
+                  "page": 60,
+                  "source": "web",
+                  "at": "2026-12-05T23:10:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putViewPosition",
+        "summary": "Remember the page shown in the web viewer",
+        "description": "Records that the web viewer shows page `page` (1-based) of the document now; the next open on any browser resumes there unless the tablet opened the document later. Writes a small per-user file (viewer-positions.json in the user's data dir); does not touch the document or the tablet.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document or folder id (uuid)",
+            "schema": {
+              "type": "string"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "page"
+                ],
+                "properties": {
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              "example": {
+                "page": 60
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "page missing or < 1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "body must be {page: N} with N >= 1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9097,6 +9287,34 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ViewPosition": {
+        "type": "object",
+        "required": [
+          "page",
+          "source"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "1-based page to open; 0 when nothing is known (open page 1)"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "tablet",
+              "none"
+            ],
+            "description": "web: last page shown in the web viewer; tablet: the tablet's lastOpenedPage; whichever is newer"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When that page was shown (UTC); absent for none"
           }
         }
       }
