@@ -29,7 +29,9 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const claims = { UserID: user, BrowserID: crypto.randomUUID(), Email: "", scopes: "sync15", Roles: ["Admin"],
   exp: Math.floor(Date.now() / 1000) + 3600, iss: "rmFake WEB", aud: ["web"] };
 const unsigned = `${b64({ alg: "HS256", typ: "JWT", kid: "1" })}.${b64(claims)}`;
-const jwt = `${unsigned}.${crypto.createHmac("sha256", secret).update(unsigned).digest("base64url")}`;
+// the server signs with a key derived from JWT_SECRET_KEY (internal/config)
+const key = crypto.pbkdf2Sync(secret, "todo some salt", 10000, 32, "sha256");
+const jwt = `${unsigned}.${crypto.createHmac("sha256", key).update(unsigned).digest("base64url")}`;
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ ...devices["Pixel 7"] });
