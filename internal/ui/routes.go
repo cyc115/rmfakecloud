@@ -18,8 +18,8 @@ func (app *ReactAppWrapper) RegisterRoutes(router *gin.Engine) {
 	router.GET("/robots.txt", func(c *gin.Context) {
 		c.FileFromFS("/robots.txt", app.fs)
 	})
-	// the automation API's OpenAPI description; no auth (it holds no data)
-	router.GET("/openapi.json", serveAutomationOpenAPI)
+	// the OpenAPI description of every route; no auth (it holds no data)
+	router.GET("/openapi.json", serveOpenAPI)
 	// the tablet's "#" pane: what each rule tag does, for AUTOMATION_API_USER;
 	// no auth (tailnet only; it holds tag and folder names, no documents)
 	router.GET("/tag-help", app.tagHelp)
