@@ -38,6 +38,15 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ ...devices["Pixel 7"] });
 const host = new URL(base).hostname;
 await ctx.addCookies([{ name: ".Authrmfakecloud", value: jwt, domain: host, path: "/", httpOnly: true }]);
+await ctx.addInitScript(() => {
+  window.__shownPage = () => {
+    const f = document.querySelector('input[aria-label="Page number"]');
+    if (f) return Number(f.value);
+    const r = document.querySelector('[data-testid="reader-page"]');
+    const m = r && r.textContent.match(/Page (\d+) \//);
+    return m ? Number(m[1]) : null;
+  };
+});
 await ctx.addInitScript(([c, t]) => {
   localStorage.setItem("currentUser", c);
   localStorage.setItem("authToken", t);
@@ -68,8 +77,7 @@ async function open(label, search, expectPage) {
   try {
     await p.waitForFunction((want) => {
       const c = document.querySelector(".react-pdf__Page canvas");
-      const f = document.querySelector('input[aria-label="Page number"]');
-      return !!(c && c.width > 0 && (!want || (f && f.value === String(want))));
+      return !!(c && c.width > 0 && (!want || window.__shownPage() === want));
     }, expectPage, { timeout: Number(process.env.TIMEOUT_MS || 60000), polling: 100 });
   } catch (e) {
     waitErr = `not drawn: ${e.message.split("\n")[0]} (url ${p.url()}, text ${JSON.stringify((await p.innerText("body").catch(() => "")).slice(0, 200))})`;
@@ -77,7 +85,7 @@ async function open(label, search, expectPage) {
   // let the canvas paint
   await p.waitForTimeout(300);
   const ms = Date.now() - t0;
-  const shown = await p.$eval('input[aria-label="Page number"]', (e) => Number(e.value)).catch(() => null);
+  const shown = await p.evaluate(() => window.__shownPage()).catch(() => null);
   const shot = `${out}/${label}.png`;
   await p.screenshot({ path: shot });
   const r = { label, apiErrors: apiErrors.slice(0, 8), ms, mb: +(bytes / 1e6).toFixed(2), docReqs, statuses: [...new Set(statuses)].join(","), shownPage: shown, shot };
@@ -86,12 +94,14 @@ async function open(label, search, expectPage) {
   // paging: Next, until the next page is drawn (its data was prefetched)
   if (!waitErr && label === "open-1" && shown && shown < 9999) {
     const t1 = Date.now();
-    await p.click('button[aria-label="Next page"]');
+    // Next: the arrow (desktop) or the next thumbnail (phone filmstrip)
+    const nextBtn = p.locator('button[aria-label="Next page"]');
+    if (await nextBtn.count()) await nextBtn.click();
+    else await p.locator(`[data-testid="filmstrip"] [data-thumb="${shown + 1}"]`).click();
     try {
       await p.waitForFunction((want) => {
         const c = document.querySelector(".react-pdf__Page canvas");
-        const f = document.querySelector('input[aria-label="Page number"]');
-        return !!(c && c.width > 0 && f && f.value === String(want) && !document.querySelector(".react-pdf__Page__canvas + .react-pdf__message"));
+        return !!(c && c.width > 0 && window.__shownPage() === want);
       }, shown + 1, { timeout: 30000, polling: 50 });
       await p.waitForTimeout(150);
       r.nextMs = Date.now() - t1;
@@ -111,11 +121,10 @@ async function open(label, search, expectPage) {
   await p.close();
 }
 
-const field = (p) => p.$eval('input[aria-label="Page number"]', (e) => Number(e.value));
+const field = (p) => p.evaluate(() => window.__shownPage());
 const waitPage = (p, n) => p.waitForFunction((want) => {
   const c = document.querySelector(".react-pdf__Page canvas");
-  const f = document.querySelector('input[aria-label="Page number"]');
-  return !!(c && c.width > 0 && f && f.value === String(want));
+  return !!(c && c.width > 0 && window.__shownPage() === want);
 }, n, { timeout: 30000, polling: 50 });
 
 // swipe left/right on the page, then tap and drag the scrubber
@@ -128,16 +137,59 @@ async function touchChecks(p, cdp, start) {
     for (let i = 1; i <= 5; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((x1 - x0) * i) / 5, y: y + i }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
+  // swiping changes the page in place: no reload, no scroll or layout jump
+  const where = () => p.evaluate(() => ({
+    marker: window.__e2eMarker || null, scrollY: window.scrollY,
+    top: Math.round(document.querySelector('[data-testid="page-area"]').getBoundingClientRect().top),
+  }));
+  await p.evaluate(() => { window.__e2eMarker = "kept"; });
+  const w0 = await where();
   let t = Date.now();
   await swipe(area.x + area.width * 0.8, area.x + area.width * 0.2); // left: next
   await waitPage(p, start + 1);
   out.swipeNextMs = Date.now() - t;
+  const w1 = await where();
+  if (w1.marker !== "kept") throw new Error("swiping reloaded the page");
+  if (w1.scrollY !== w0.scrollY || w1.top !== w0.top) throw new Error(`swiping moved the view: ${JSON.stringify(w0)} -> ${JSON.stringify(w1)}`);
+  out.swipeKeptPosition = true;
   await swipe(area.x + area.width * 0.2, area.x + area.width * 0.8); // right: previous
   await waitPage(p, start);
   await swipe(area.x + area.width * 0.5, area.x + area.width * 0.45); // too short: nothing
   await p.waitForTimeout(300);
   if (await field(p) !== start) throw new Error("a short swipe changed the page");
 
+  if (await p.locator('[data-testid="mobile-reader"]').count()) {
+    const tapAt = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+    await p.touchscreen.tap(tapAt.x, tapAt.y);
+    await p.waitForTimeout(300);
+    if (await p.locator('[data-testid="reader-top"]').count()) throw new Error("a tap did not hide the bars");
+    await p.screenshot({ path: `${out_dir}/immersive.png` });
+    await p.touchscreen.tap(tapAt.x, tapAt.y);
+    await p.waitForTimeout(300);
+    if (!(await p.locator('[data-testid="reader-top"]').count())) throw new Error("a second tap did not show the bars");
+    // filmstrip: only thumbnails near view are drawn; scrolling it pages nothing; a tap opens that page
+    const strip = p.locator('[data-testid="filmstrip"]');
+    if (await strip.count()) {
+      await p.waitForTimeout(800);
+      const drawn = await p.evaluate(() => document.querySelectorAll('[data-testid="filmstrip"] canvas').length);
+      out.thumbsDrawn = drawn;
+      if (drawn === 0 || drawn > 20) throw new Error(`filmstrip drew ${drawn} thumbnails`);
+      await strip.evaluate((s) => { s.scrollLeft += 300; });
+      await p.waitForTimeout(400);
+      if (await field(p) !== start) throw new Error("scrolling the filmstrip changed the page");
+      const target = start + 2;
+      const thumb = p.locator(`[data-testid="filmstrip"] [data-thumb="${target}"]`);
+      await thumb.scrollIntoViewIfNeeded();
+      t = Date.now();
+      await thumb.click();
+      await waitPage(p, target);
+      out.thumbJumpMs = Date.now() - t;
+      await p.waitForTimeout(500);
+      await p.screenshot({ path: `${out_dir}/filmstrip.png` });
+      await p.locator('[data-testid="filmstrip"] [data-thumb="' + start + '"]').click();
+      await waitPage(p, start);
+    }
+  }
   const bar = await p.locator('[data-testid="page-scrubber"]').boundingBox();
   const by = bar.y + bar.height / 2, bx = bar.x + bar.width / 2;
   await p.mouse.click(bar.x + 30, by); // tap: nothing

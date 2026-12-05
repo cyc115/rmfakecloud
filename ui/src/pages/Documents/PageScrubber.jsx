@@ -6,7 +6,7 @@ import { scrubMove, pageFraction, TAP_SLOP_PX } from "./scrub";
 // so a shaky hand does not flip (and fetch) dozens of pages. A tap does
 // nothing. Dragging with the finger well above the bar scrubs one page at a
 // time. ticks: pages with tags, drawn as marks on the track.
-export default function PageScrubber({ page, pages, ticks = [], onCommit }) {
+export default function PageScrubber({ page, pages, ticks = [], onCommit, style }) {
   const track = useRef(null);
   const drag = useRef(null);
   const [cur, setCur] = useState(null); // fractional page while dragging
@@ -48,7 +48,7 @@ export default function PageScrubber({ page, pages, ticks = [], onCommit }) {
       onPointerDown={onPointerDown} onPointerMove={onPointerMove}
       onPointerUp={() => end(true)} onPointerCancel={() => end(false)}
       style={{ position: "sticky", bottom: 0, zIndex: 5, padding: "14px 18px 18px", touchAction: "none",
-        background: "var(--bs-body-bg, #212529)", userSelect: "none" }}>
+        background: "var(--bs-body-bg, #212529)", userSelect: "none", ...style }}>
       <div ref={track} style={{ position: "relative", height: 6, borderRadius: 3, background: "var(--bs-secondary-bg, #343a40)" }}>
         <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${frac * 100}%`, borderRadius: 3, background: "#6c757d" }} />
         {ticks.map((t) => (
