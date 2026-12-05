@@ -50,7 +50,10 @@ async function open(label, search, expectPage) {
   let bytes = 0, docReqs = 0;
   const statuses = [];
   cdp.on("Network.loadingFinished", (e) => { bytes += e.encodedDataLength; });
+  const apiErrors = [];
+  p.on("console", (m) => { if (m.type() === "error") apiErrors.push(`console: ${m.text().slice(0, 160)}`); });
   p.on("response", (r) => {
+    if (r.url().includes("/ui/api/") && r.status() >= 400) apiErrors.push(`${r.status()} ${new URL(r.url()).pathname}`);
     if (r.url().includes(`/ui/api/documents/${doc}`) && !r.url().includes("/tags") && !r.url().includes("/position")) {
       docReqs++; statuses.push(r.status());
     }
@@ -74,7 +77,7 @@ async function open(label, search, expectPage) {
   const shown = await p.$eval('input[aria-label="Page number"]', (e) => Number(e.value)).catch(() => null);
   const shot = `${out}/${label}.png`;
   await p.screenshot({ path: shot });
-  const r = { label, ms, mb: +(bytes / 1e6).toFixed(2), docReqs, statuses: [...new Set(statuses)].join(","), shownPage: shown, shot };
+  const r = { label, apiErrors: apiErrors.slice(0, 8), ms, mb: +(bytes / 1e6).toFixed(2), docReqs, statuses: [...new Set(statuses)].join(","), shownPage: shown, shot };
   if (waitErr) { r.error = waitErr; failed = true; }
   else if (expectPage && shown !== expectPage) { r.error = `expected page ${expectPage}, viewer shows ${shown}`; failed = true; }
   results.push(r);
