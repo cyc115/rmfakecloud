@@ -134,9 +134,17 @@ func docTags(src renderSource, uid, docID string) (*DocTags, error) {
 	return out, nil
 }
 
-func (app *ReactAppWrapper) registerDocTagsRoute(auth *gin.RouterGroup) {
-	auth.GET("documents/:docid/tags", app.getDocumentTags)
-	auth.POST("documents/:docid/tags", app.editDocumentTags)
+// registerDocumentRoutes the documents API (tree, export, upload, move,
+// trash, folders, tags) on a group that authenticates the caller
+func (app *ReactAppWrapper) registerDocumentRoutes(g *gin.RouterGroup) {
+	g.GET("documents", app.listDocuments)
+	g.GET("documents/:docid", app.getDocument)
+	g.POST("documents/upload", app.createDocument)
+	g.DELETE("documents/:docid", app.deleteDocument)
+	g.PUT("documents", app.updateDocument) //move, rename
+	g.POST("folders", app.createFolder)
+	g.GET("documents/:docid/tags", app.getDocumentTags)
+	g.POST("documents/:docid/tags", app.editDocumentTags)
 }
 
 type editTagsReq struct {

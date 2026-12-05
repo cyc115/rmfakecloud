@@ -28,9 +28,16 @@ var openAPISpec []byte
 // OpenAPISpec the embedded OpenAPI description (for the whole-server drift test)
 func OpenAPISpec() []byte { return openAPISpec }
 
-// automationAuth the automation API accepts the web UI's login (cookie or JWT
-// bearer) or, for agents and scripts, the AUTOMATION_API_TOKEN bearer, which
-// acts as AUTOMATION_API_USER.
+// viaAPITokenKey set (true) on a request authenticated by AUTOMATION_API_TOKEN
+const viaAPITokenKey = "viaAPIToken"
+
+// viaAPIToken the request came with the AUTOMATION_API_TOKEN, not a web login
+func viaAPIToken(c *gin.Context) bool { return c.GetBool(viaAPITokenKey) }
+
+// automationAuth the automation and documents APIs accept the web UI's login
+// (cookie or JWT bearer) or, for agents and scripts, the AUTOMATION_API_TOKEN
+// bearer, which acts as AUTOMATION_API_USER. A token request that changes
+// something is logged with its method, path and status (audit trail).
 func (app *ReactAppWrapper) automationAuth() gin.HandlerFunc {
 	login := app.authMiddleware()
 	return func(c *gin.Context) {
@@ -48,11 +55,16 @@ func (app *ReactAppWrapper) automationAuth() gin.HandlerFunc {
 			return
 		}
 		c.Set(userIDContextKey, uid)
+		c.Set(viaAPITokenKey, true)
 		c.Set(backendVersionKey, common.Sync10)
 		if user.Sync15 {
 			c.Set(backendVersionKey, common.Sync15)
 		}
 		c.Next()
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			log.WithFields(log.Fields{"audit": "api-token", "user": uid, "method": c.Request.Method,
+				"path": c.Request.URL.Path, "status": c.Writer.Status()}).Info("API token write")
+		}
 	}
 }
 
