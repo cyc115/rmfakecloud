@@ -3,6 +3,8 @@ import { useHistory, useLocation } from "react-router-dom";
 import { parsePageParam, clampPage, withPageParam, parsePageInput } from "./pageParam";
 import { pageTagsAt, taggedPages } from "./docTags";
 import { readLocalPage, writeLocalPage, resumePage } from "./viewPosition";
+import { swipeStep } from "./scrub";
+import PageScrubber from "./PageScrubber";
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
@@ -84,13 +86,28 @@ export default function FileViewer({ file, onSelect }) {
       history.replace({ search: withPageParam(history.location.search, n) });
     }
   }, [numPages, resume, loaded, history]);
-  // remember the page shown: here at once, on the server after a pause
+  // remember the page shown: here at once, on the server after a pause, and
+  // right away when the viewer closes or the tab goes away
+  const pendingSave = useRef(null);
   useEffect(() => {
     if (!loaded) return;
     writeLocalPage(file.id, page);
-    const timer = setTimeout(() => { apiservice.putViewPosition(file.id, page).catch(() => {}); }, 800);
+    pendingSave.current = page;
+    const timer = setTimeout(() => {
+      pendingSave.current = null;
+      apiservice.putViewPosition(file.id, page).catch(() => {});
+    }, 800);
     return () => clearTimeout(timer);
   }, [file.id, page, loaded]);
+  useEffect(() => {
+    const flush = () => {
+      const p = pendingSave.current;
+      pendingSave.current = null;
+      if (p) apiservice.putViewPosition(file.id, p, true).catch(() => {});
+    };
+    window.addEventListener("pagehide", flush);
+    return () => { window.removeEventListener("pagehide", flush); flush(); };
+  }, [file.id]);
   // fetch the neighbours' data ahead of time (range requests), so paging is instant
   useEffect(() => {
     if (!loaded || !pdfRef.current) return;
@@ -140,6 +157,23 @@ export default function FileViewer({ file, onSelect }) {
 
   const onPrev = () => goTo(Math.max(page - 1, 1));
   const onNext = () => goTo(Math.min(page + 1, pages));
+  // swipe left/right on the page: next/previous (one finger, clearly sideways)
+  const touch = useRef(null);
+  const onTouchStart = (e) => {
+    touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, fingers: 1 } : null;
+  };
+  const onTouchMove = (e) => {
+    if (touch.current && e.touches.length > 1) touch.current.fingers = e.touches.length;
+  };
+  const onTouchEnd = (e) => {
+    const t = touch.current;
+    touch.current = null;
+    if (!t || !loaded) return;
+    const c = e.changedTouches[0];
+    const step = swipeStep(c.clientX - t.x, c.clientY - t.y, t.fingers);
+    if (step === 1 && page < pages) onNext();
+    else if (step === -1 && page > 1) onPrev();
+  };
   const parent = useRef(null);
   useEffect(() => {
     const resizeObserver = new ResizeObserver((event) => {
@@ -248,7 +282,8 @@ export default function FileViewer({ file, onSelect }) {
       )}
 
       {file && (
-        <div ref={parent} style={{height: isMobile ? "auto" : "95%"}}>
+        <div ref={parent} style={{height: isMobile ? "auto" : "95%"}} data-testid="page-area"
+          onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
 		  <Document file={downloadUrl} onLoadSuccess={onLoadSuccess} options={options}>
             {loaded && <Page pageNumber={page}
               {...(isMobile ? { width: width || undefined } : { height })}
@@ -257,6 +292,9 @@ export default function FileViewer({ file, onSelect }) {
             />}
           </Document>
         </div>
+      )}
+      {loaded && isMobile && (
+        <PageScrubber page={page} pages={pages} ticks={tagged.map((p) => p.page)} onCommit={goTo} />
       )}
     </>
   );
