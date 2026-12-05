@@ -17,12 +17,16 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// automationOpenAPI the OpenAPI 3.1 description of the automation API, served
-// at GET /openapi.json. It changes in the same commit as any route below
-// (TestAutomationOpenAPIMatchesRoutes).
+// openAPISpec the OpenAPI 3.1 description of every route the server handles
+// (automation, web UI API, device sync), served at GET /openapi.json. It
+// changes in the same commit as any route (TestOpenAPIMatchesAllRoutes in
+// internal/app, TestAutomationOpenAPIMatchesRoutes here).
 //
-//go:embed automation_openapi.json
-var automationOpenAPI []byte
+//go:embed openapi.json
+var openAPISpec []byte
+
+// OpenAPISpec the embedded OpenAPI description (for the whole-server drift test)
+func OpenAPISpec() []byte { return openAPISpec }
 
 // automationAuth the automation API accepts the web UI's login (cookie or JWT
 // bearer) or, for agents and scripts, the AUTOMATION_API_TOKEN bearer, which
@@ -52,8 +56,8 @@ func (app *ReactAppWrapper) automationAuth() gin.HandlerFunc {
 	}
 }
 
-func serveAutomationOpenAPI(c *gin.Context) {
-	c.Data(http.StatusOK, "application/json", automationOpenAPI)
+func serveOpenAPI(c *gin.Context) {
+	c.Data(http.StatusOK, "application/json", openAPISpec)
 }
 
 // maxSaveAttempts a rule edit reloads and retries when the config changed

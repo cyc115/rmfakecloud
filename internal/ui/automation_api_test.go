@@ -13,14 +13,14 @@ import (
 
 // TestAutomationOpenAPIMatchesRoutes the spec lists exactly the automation
 // routes the server handles (method + path), and parses as OpenAPI 3.1 with
-// an operationId, summary, description and a 2xx example or schema per route
+// an operationId, summary, description and a 2xx response for every route
 func TestAutomationOpenAPIMatchesRoutes(t *testing.T) {
 	a := newAOAPI(t)
 	var spec struct {
 		OpenAPI string                                `json:"openapi"`
 		Paths   map[string]map[string]json.RawMessage `json:"paths"`
 	}
-	if err := json.Unmarshal(automationOpenAPI, &spec); err != nil {
+	if err := json.Unmarshal(openAPISpec, &spec); err != nil {
 		t.Fatalf("spec is not JSON: %v", err)
 	}
 	if !strings.HasPrefix(spec.OpenAPI, "3.1") {
@@ -29,7 +29,11 @@ func TestAutomationOpenAPIMatchesRoutes(t *testing.T) {
 	inSpec := map[string]bool{}
 	for path, ops := range spec.Paths {
 		for method, raw := range ops {
-			inSpec[strings.ToUpper(method)+" "+path] = true
+			// this router only mounts the automation routes; the whole server
+			// is checked by TestOpenAPIMatchesAllRoutes in internal/app
+			if path == "/openapi.json" || strings.HasPrefix(path, "/ui/api/automation") {
+				inSpec[strings.ToUpper(method)+" "+path] = true
+			}
 			var op struct {
 				OperationID string                     `json:"operationId"`
 				Summary     string                     `json:"summary"`
@@ -81,7 +85,7 @@ func TestAutomationOpenAPIMatchesRoutes(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	a.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
-	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Body.Len() != len(automationOpenAPI) {
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Body.Len() != len(openAPISpec) {
 		t.Errorf("GET /openapi.json: %d %q %d bytes", w.Code, w.Header().Get("Content-Type"), w.Body.Len())
 	}
 }

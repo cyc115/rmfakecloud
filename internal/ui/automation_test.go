@@ -72,7 +72,7 @@ func newAOAPI(t *testing.T) *aoAPI {
 	cfg.AutomationAPIToken, cfg.AutomationAPIUser = apiToken, "mike"
 	app := &ReactAppWrapper{cfg: cfg, organizer: autoorganize.NewService(storage, hub.NewHub(), 0), blobs: storage, userStorer: storage}
 	router := gin.New()
-	router.GET("/openapi.json", serveAutomationOpenAPI)
+	router.GET("/openapi.json", serveOpenAPI)
 	router.GET("/tag-help", app.tagHelp)
 	api := router.Group("/ui/api")
 	auth := api.Group("")
