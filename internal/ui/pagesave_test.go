@@ -77,3 +77,54 @@ func TestSavePageAPI(t *testing.T) {
 		t.Fatalf("tablet page after pull = %q", got)
 	}
 }
+
+func TestAppendPageAPI(t *testing.T) {
+	a := newAOAPI(t)
+	tok := "Bearer " + apiToken
+	ft := tablet.New(t, a.storage, "mike")
+	if err := ft.Load(); err != nil {
+		t.Fatal(err)
+	}
+	ft.Notebook("nb1", "Daily", a.inbox)
+	if err := ft.SetPage("nb1", "p1", []byte("reMarkable .lines file, version=6          yesterday")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ft.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	page := []byte("reMarkable .lines file, version=6          today")
+	add := func(token string, body map[string]any) (int, map[string]any) {
+		return a.do("POST", "/ui/api/automation/pages/append", token, body)
+	}
+	body := func(doc, after, id string, rm []byte) map[string]any {
+		return map[string]any{"doc_id": doc, "after_page_id": after, "page_id": id, "rm": rm}
+	}
+	if code, _ := add("", body("nb1", "p1", "p2", page)); code != http.StatusUnauthorized {
+		t.Fatalf("anonymous: %d", code)
+	}
+	for name, c := range map[string]struct {
+		b    map[string]any
+		want int
+	}{
+		"no after":    {map[string]any{"doc_id": "nb1", "page_id": "p2", "rm": page}, http.StatusBadRequest},
+		"not rm":      {body("nb1", "p1", "p2", []byte("hello")), http.StatusBadRequest},
+		"missing doc": {body("nope", "p1", "p2", page), http.StatusNotFound},
+		"stale last":  {body("nb1", "p0", "p2", page), http.StatusConflict},
+		"taken id":    {body("nb1", "p1", "p1", page), http.StatusConflict},
+	} {
+		if code, out := add(tok, c.b); code != c.want {
+			t.Errorf("%s: %d %v, want %d", name, code, out, c.want)
+		}
+	}
+	code, out := add(tok, body("nb1", "p1", "p2", page))
+	if code != http.StatusOK || out["hash"] != hexSum(page) || out["page_id"] != "p2" {
+		t.Fatalf("append: %d %v", code, out)
+	}
+	dev := tablet.New(t, a.storage, "mike")
+	if err := dev.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := dev.Docs["nb1"].RM["p2"]; !bytes.Equal(got, page) {
+		t.Fatalf("tablet page after pull = %q", got)
+	}
+}
