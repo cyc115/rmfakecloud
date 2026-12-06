@@ -226,3 +226,42 @@ func (app *ReactAppWrapper) savePage(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"hash": hash})
 	}
 }
+
+type appendPageReq struct {
+	DocID string `json:"doc_id" binding:"required"`
+	// AfterPageID the page the caller saw last; 409 when it is no longer last
+	AfterPageID string `json:"after_page_id" binding:"required"`
+	// PageID the new page's id (uuid), chosen by the caller so a retry is idempotent
+	PageID string `json:"page_id" binding:"required"`
+	// RM the new page's .rm file, standard base64
+	RM []byte `json:"rm" binding:"required"`
+}
+
+// appendPage POST pages/append: rm-pages adds a new last page (an AI-written
+// daily page) only while after_page_id is still the notebook's last page
+func (app *ReactAppWrapper) appendPage(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSavePageBody)
+	var req appendPageReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, viewmodel.NewErrorResponse("body too large"))
+			return
+		}
+		badReq(c, "body must be {doc_id, after_page_id, page_id, rm: base64}")
+		return
+	}
+	hash, err := app.organizer.AppendPage(userID(c), req.DocID, req.AfterPageID, req.PageID, req.RM)
+	switch {
+	case errors.Is(err, autoorganize.ErrNotRM), errors.Is(err, autoorganize.ErrNotNotebook):
+		badReq(c, err.Error())
+	case errors.Is(err, autoorganize.ErrVanished):
+		c.AbortWithStatusJSON(http.StatusNotFound, viewmodel.NewErrorResponse(err.Error()))
+	case errors.Is(err, autoorganize.ErrPageChanged), errors.Is(err, autoorganize.ErrPageExists):
+		c.AbortWithStatusJSON(http.StatusConflict, viewmodel.NewErrorResponse(err.Error()))
+	case err != nil:
+		app.autoOrganizeError(c, err)
+	default:
+		c.JSON(http.StatusOK, gin.H{"hash": hash, "page_id": req.PageID})
+	}
+}
