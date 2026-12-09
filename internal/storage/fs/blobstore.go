@@ -29,8 +29,8 @@ const cachedTreeName = ".tree"
 // serves as root modification log and generation number source
 const historyFile = ".root.history"
 
-// treeLockRetries mirrors internal/ui.treeRetries: how often a root-blob
-// read retries while the non-blocking history lock is held.
+// treeLockRetries how often a root-blob read retries while the non-blocking
+// history lock is held (about 1.1 s in all).
 const treeLockRetries = 10
 const rootBlob = "root"
 

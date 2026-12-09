@@ -4,28 +4,18 @@ import (
 	"errors"
 	"net/http"
 	"sort"
-	"time"
 
-	"github.com/danjacques/gofslock/fslock"
 	"github.com/ddvk/rmfakecloud/internal/autoorganize"
 	"github.com/ddvk/rmfakecloud/internal/storage/models"
 	"github.com/ddvk/rmfakecloud/internal/ui/viewmodel"
 	"github.com/gin-gonic/gin"
 )
 
-// treeRetries a concurrent read of the user's root blob holds a non-blocking
-// file lock (fs.LoadBlob); the editor's parallel reads retry briefly instead
-// of failing with a 500
-const treeRetries = 10
-
+// cachedTree the user's tree. A concurrent read or write of the root blob holds
+// a non-blocking file lock; GetCachedTree (fs) retries it briefly, so no second
+// retry loop here (it multiplied the wait and the "still held" error by 11).
 func cachedTree(src renderSource, uid string) (*models.HashTree, error) {
-	for i := 0; ; i++ {
-		tree, err := src.GetCachedTree(uid)
-		if err == nil || !errors.Is(err, fslock.ErrLockHeld) || i >= treeRetries {
-			return tree, err
-		}
-		time.Sleep(time.Duration(20*(i+1)) * time.Millisecond)
-	}
+	return src.GetCachedTree(uid)
 }
 
 // pageSnapshot the user's tree with the pages attached, read-only (a throwaway
