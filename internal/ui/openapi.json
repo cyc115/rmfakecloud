@@ -5222,7 +5222,7 @@
       "put": {
         "operationId": "putSyncRootV3",
         "summary": "Commit a new root (compare-and-swap)",
-        "description": "**Writes the whole library state.** Points the root at a new root index hash, only if `generation` still equals the current one (else 500, logged as wrong generation: re-read and rebuild). Upload every new blob with `PUT /sync/v3/files/{hash}` first. `broadcast: true` notifies other devices. A bad root index makes the tablet's library disappear or conflict, so agents should change documents through `/ui/api/automation/pages/save` or the documents API instead.",
+        "description": "**Writes the whole library state.** Points the root at a new root index hash, only if `generation` still equals the current one (else 412: re-read the root and rebuild). Upload every new blob with `PUT /sync/v3/files/{hash}` first. `broadcast: true` notifies other devices. A bad root index makes the tablet's library disappear or conflict, so agents should change documents through `/ui/api/automation/pages/save` or the documents API instead.",
         "tags": [
           "sync"
         ],
@@ -5250,7 +5250,10 @@
             "description": "Bad body"
           },
           "500": {
-            "description": "Wrong generation or storage error"
+            "description": "Storage error"
+          },
+          "412": {
+            "description": "Wrong generation: the root changed since it was read; re-read and retry"
           },
           "401": {
             "description": "Bad user token"

@@ -10,7 +10,28 @@ import (
 
 	"github.com/danjacques/gofslock/fslock"
 	"github.com/ddvk/rmfakecloud/internal/config"
+	log "github.com/sirupsen/logrus"
 )
+
+// errorLog collects Error-and-above log entries (what GlitchTip reports).
+type errorLog struct{ msgs []string }
+
+func (h *errorLog) Levels() []log.Level {
+	return []log.Level{log.ErrorLevel, log.FatalLevel, log.PanicLevel}
+}
+func (h *errorLog) Fire(e *log.Entry) error {
+	h.msgs = append(h.msgs, e.Message)
+	return nil
+}
+
+func captureErrors(t *testing.T) *errorLog {
+	t.Helper()
+	h := &errorLog{}
+	old := log.StandardLogger().ReplaceHooks(log.LevelHooks{})
+	log.AddHook(h)
+	t.Cleanup(func() { log.StandardLogger().ReplaceHooks(old) })
+	return h
+}
 
 func newTestBlobStorage(t *testing.T, uid string) *FileSystemStorage {
 	t.Helper()
@@ -119,6 +140,7 @@ func TestGetCachedTreeRetriesWhileRootLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	errs := captureErrors(t)
 	done := make(chan error, 1)
 	go func() {
 		_, err := fs.GetCachedTree(uid)
@@ -134,6 +156,10 @@ func TestGetCachedTreeRetriesWhileRootLocked(t *testing.T) {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("GetCachedTree = %v, want nil after lock released", err)
+		}
+		// a lock that clears within the retries is not an error (GlitchTip #168)
+		if len(errs.msgs) != 0 {
+			t.Errorf("error logs for a read that succeeded: %q", errs.msgs)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("GetCachedTree did not return after lock released")
@@ -157,8 +183,13 @@ func TestGetCachedTreeStillFailsWhenRootLocked(t *testing.T) {
 	}
 	defer lock.Unlock()
 
+	errs := captureErrors(t)
 	_, err = fs.GetCachedTree(uid)
 	if !errors.Is(err, fslock.ErrLockHeld) {
 		t.Fatalf("GetCachedTree err = %v, want ErrLockHeld", err)
+	}
+	// one error for the read that gave up, not one per attempt
+	if len(errs.msgs) != 1 || !strings.Contains(errs.msgs[0], "still held") {
+		t.Errorf("error logs = %q, want one 'still held'", errs.msgs)
 	}
 }

@@ -61,6 +61,9 @@ func (fs *FileSystemStorage) GetCachedTree(uid string) (t *models.HashTree, err 
 		time.Sleep(time.Duration(20*(i+1)) * time.Millisecond)
 	}
 	if err != nil {
+		if errors.Is(err, fslock.ErrLockHeld) {
+			log.Errorf("root blob lock still held after %d retries (uid=%s)", treeLockRetries, uid)
+		}
 		return nil, err
 	}
 	if changed {
@@ -707,7 +710,14 @@ func (fs *FileSystemStorage) LoadBlob(uid, blobid string) (reader io.ReadCloser,
 		historyPath := path.Join(fs.getUserBlobPath(uid), historyFile)
 		lock, err := fslock.Lock(historyPath)
 		if err != nil {
-			log.Errorf("cannot obtain lock for root blob (uid=%s): %v", uid, err)
+			// A held lock is a concurrent root read or write: callers retry
+			// (GetCachedTree) or report the failure themselves, so it is not an
+			// error here. Anything else (a missing user dir) is.
+			if errors.Is(err, fslock.ErrLockHeld) {
+				log.Debugf("root blob lock held (uid=%s)", uid)
+			} else {
+				log.Errorf("cannot obtain lock for root blob (uid=%s): %v", uid, err)
+			}
 			return nil, 0, 0, "", err
 		}
 		defer lock.Unlock()

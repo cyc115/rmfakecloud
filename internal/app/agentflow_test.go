@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,6 +105,20 @@ func TestAgentFlowFromOpenAPI(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	if code != http.StatusOK || (lines[0] != "3" && lines[0] != "4") || len(lines) < 3 || !strings.Contains(lines[len(lines)-1], ":80000000:") {
 		t.Fatalf("root index: %d %q", code, b)
+	}
+	// updateSyncRootV3 is compare-and-swap on the generation: the current one
+	// swaps (same hash, no change), a stale one is 412 so the client re-reads
+	// the root and retries, not a 500 (upstream #503)
+	put := func(gen int64) int {
+		code, _ := do(http.MethodPut, "/sync/v3/root", string(user),
+			fmt.Sprintf(`{"generation":%d,"hash":%q,"broadcast":false}`, gen, root.Hash))
+		return code
+	}
+	if code := put(root.Generation); code != http.StatusOK {
+		t.Fatalf("root update at the current generation: %d", code)
+	}
+	if code := put(root.Generation); code != http.StatusPreconditionFailed {
+		t.Errorf("root update at a stale generation: %d, want 412", code)
 	}
 	// the web JWT is not a sync token, and the user token is not a web token
 	if code, _ := do(http.MethodGet, "/sync/v3/root", string(jwt), ""); code != http.StatusUnauthorized {
