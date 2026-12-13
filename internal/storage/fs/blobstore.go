@@ -29,9 +29,12 @@ const cachedTreeName = ".tree"
 // serves as root modification log and generation number source
 const historyFile = ".root.history"
 
-// treeLockRetries how often a root-blob read retries while the non-blocking
-// history lock is held (about 1.1 s in all).
-const treeLockRetries = 10
+// rootLockWait is how long a root-blob read or write waits for the
+// non-blocking history lock before giving up with fslock.ErrLockHeld. Each
+// holder keeps it for one stat + checksum or one append (milliseconds), so
+// this only matters when the tablet syncs while another client (the web UI,
+// the automation API) is writing the root in a burst.
+const rootLockWait = 3 * time.Second
 const rootBlob = "root"
 
 // GetCachedTree returns the cached blob tree for the user
@@ -48,21 +51,12 @@ func (fs *FileSystemStorage) GetCachedTree(uid string) (t *models.HashTree, err 
 		return nil, err
 	}
 	tree.SchemaVersion = fs.Cfg.HashSchemaVersion
-	// A concurrent root-blob read holds a non-blocking file lock
-	// (fs.LoadBlob), and so does a tablet sync writing the root blob;
-	// retry briefly instead of failing the read, same as the UI's
-	// cachedTree helper (internal/ui/pagetags.go).
-	var changed bool
-	for i := 0; ; i++ {
-		changed, err = tree.Mirror(blobStorage)
-		if err == nil || !errors.Is(err, fslock.ErrLockHeld) || i >= treeLockRetries {
-			break
-		}
-		time.Sleep(time.Duration(20*(i+1)) * time.Millisecond)
-	}
+	// LoadBlob waits up to rootLockWait for a concurrent root read or
+	// write to release the history lock.
+	changed, err := tree.Mirror(blobStorage)
 	if err != nil {
 		if errors.Is(err, fslock.ErrLockHeld) {
-			log.Errorf("root blob lock still held after %d retries (uid=%s)", treeLockRetries, uid)
+			log.Errorf("root blob lock still held after %v (uid=%s)", rootLockWait, uid)
 		}
 		return nil, err
 	}
@@ -701,6 +695,25 @@ func (fs *FileSystemStorage) GetBlobURL(uid, blobid string, write bool) (docurl 
 	return blobURL, exp, nil
 }
 
+// lockRoot takes the root history lock, waiting up to rootLockWait while
+// another reader or writer holds it. gofslock is non-blocking, so a tablet
+// sync racing a burst of web-UI moves used to fail at once with
+// ErrLockHeld (GlitchTip #298-#300, 2026-12-13).
+func lockRoot(historyPath string) (fslock.Handle, error) {
+	deadline := time.Now().Add(rootLockWait)
+	sleep := 5 * time.Millisecond
+	for {
+		lock, err := fslock.Lock(historyPath)
+		if err == nil || !errors.Is(err, fslock.ErrLockHeld) || time.Now().After(deadline) {
+			return lock, err
+		}
+		time.Sleep(sleep)
+		if sleep < 100*time.Millisecond {
+			sleep *= 2
+		}
+	}
+}
+
 // LoadBlob Opens a blob by id
 func (fs *FileSystemStorage) LoadBlob(uid, blobid string) (reader io.ReadCloser, gen int64, size int64, hash string, err error) {
 	generation := int64(0)
@@ -708,11 +721,11 @@ func (fs *FileSystemStorage) LoadBlob(uid, blobid string) (reader io.ReadCloser,
 	log.Debugln("Fullpath:", blobPath)
 	if blobid == rootBlob {
 		historyPath := path.Join(fs.getUserBlobPath(uid), historyFile)
-		lock, err := fslock.Lock(historyPath)
+		lock, err := lockRoot(historyPath)
 		if err != nil {
-			// A held lock is a concurrent root read or write: callers retry
-			// (GetCachedTree) or report the failure themselves, so it is not an
-			// error here. Anything else (a missing user dir) is.
+			// A lock still held after rootLockWait is reported by the caller
+			// (GetCachedTree, the sync handler). Anything else (a missing user
+			// dir) is an error here.
 			if errors.Is(err, fslock.ErrLockHeld) {
 				log.Debugf("root blob lock held (uid=%s)", uid)
 			} else {
@@ -761,9 +774,9 @@ func (fs *FileSystemStorage) StoreBlob(uid, id string, stream io.Reader, lastGen
 	if id == rootBlob {
 		historyPath := path.Join(fs.getUserBlobPath(uid), historyFile)
 		var lock fslock.Handle
-		lock, err = fslock.Lock(historyPath)
+		lock, err = lockRoot(historyPath)
 		if err != nil {
-			log.Errorf("cannot obtain lock for root blob write (uid=%s): %v", uid, err)
+			log.Errorf("cannot obtain lock for root blob write after %v (uid=%s): %v", rootLockWait, uid, err)
 			return 0, err
 		}
 		defer lock.Unlock()

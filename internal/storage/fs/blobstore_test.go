@@ -123,7 +123,7 @@ func TestUpdateBlobDocumentRefusesBadParents(t *testing.T) {
 	}
 }
 
-// GetCachedTree must ride out a briefly-held root lock (tablet sync writing
+// GetCachedTree (via LoadBlob) must ride out a briefly-held root lock (tablet sync writing
 // the root blob, or a concurrent root read checksumming) instead of failing
 // the read with ErrLockHeld.
 func TestGetCachedTreeRetriesWhileRootLocked(t *testing.T) {
@@ -166,7 +166,7 @@ func TestGetCachedTreeRetriesWhileRootLocked(t *testing.T) {
 	}
 }
 
-// ... but a lock held past the whole retry budget must still surface
+// ... but a lock held past rootLockWait must still surface
 // ErrLockHeld instead of hanging or masking the error.
 func TestGetCachedTreeStillFailsWhenRootLocked(t *testing.T) {
 	uid := "tester"
@@ -191,5 +191,43 @@ func TestGetCachedTreeStillFailsWhenRootLocked(t *testing.T) {
 	// one error for the read that gave up, not one per attempt
 	if len(errs.msgs) != 1 || !strings.Contains(errs.msgs[0], "still held") {
 		t.Errorf("error logs = %q, want one 'still held'", errs.msgs)
+	}
+}
+
+// A tablet sync writing the root while another client briefly holds the
+// history lock must wait for it, not fail with ErrLockHeld (GlitchTip
+// #298-#300: a burst of web-UI moves during a tablet sync, 2026-12-13).
+func TestStoreRootWaitsWhileRootLocked(t *testing.T) {
+	uid := "tester"
+	fs := newTestBlobStorage(t, uid)
+
+	if _, err := fs.CreateBlobDocument(uid, "report.pdf", "", strings.NewReader("%PDF-1.4")); err != nil {
+		t.Fatal(err)
+	}
+	_, gen, _, _, err := fs.LoadBlob(uid, rootBlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	historyPath := filepath.Join(fs.getUserBlobPath(uid), historyFile)
+	lock, err := fslock.Lock(historyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		lock.Unlock()
+	}()
+
+	errs := captureErrors(t)
+	newGen, err := fs.StoreBlob(uid, rootBlob, strings.NewReader(strings.Repeat("a", 64)), gen)
+	if err != nil {
+		t.Fatalf("StoreBlob(root) = %v, want nil after lock released", err)
+	}
+	if newGen <= gen {
+		t.Errorf("generation = %d, want > %d", newGen, gen)
+	}
+	if len(errs.msgs) != 0 {
+		t.Errorf("error logs for a write that succeeded: %q", errs.msgs)
 	}
 }
