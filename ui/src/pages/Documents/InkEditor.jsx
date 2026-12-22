@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import constants from "../../common/constants";
-import { mountInkEditor } from "./inkEditor";
-import "./inkEditor.css";
+import { mountInkEditor } from "./inkCanvas";
+import "./inkCanvas.css";
 
 // InkEditor the viewer's edit mode (rm Edit) over the whole screen, on page `page` of `file`.
 // onPage(n): the editor turned the page; onClose(changed): Done (changed: something was saved).

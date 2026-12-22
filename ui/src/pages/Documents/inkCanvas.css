@@ -1,4 +1,4 @@
-/* rm Edit, the viewer's edit mode (inkEditor.js). One page, three layouts (mockup approved
+/* rm Edit, the viewer's edit mode (inkCanvas.js). One page, three layouts (mockup approved
    2026-12-22): mac = title bar + toolbar, filmstrip, status bar; ipad = full-screen page with a
    floating toolbar pill; phone = title bar, tools in a bottom dock. Everything saves by itself. */
 .ink-ed { --bg: #f4f4f5; --fg: #111; --muted: #666; --line: #e2e2e2; --chip: #fff; --accent: #0f172a;
