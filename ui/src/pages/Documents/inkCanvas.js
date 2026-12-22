@@ -49,6 +49,7 @@ const HTML = `
   <div data-r="status"><span data-r="msg">Loading…</span><span data-r="synced"></span></div>
   <div data-r="toast">Pencil draws · one finger scrolls · two fingers zoom</div>
   <div data-r="ptoast" role="status"><span data-r="ptoastMsg"></span><button data-r="ptoastUndo">Undo</button></div>
+  <div data-r="selbar" role="status" hidden><span data-r="selMsg"></span><button data-r="selRemove" class="ie-danger-txt">Remove</button><button data-r="selClear">Cancel</button></div>
   <div data-r="scrim" hidden></div>
   <div data-r="menu" role="menu" hidden></div>
   <div data-r="dialog" role="dialog" aria-modal="true" hidden><b data-r="dlgTitle"></b><p data-r="dlgText"></p>
@@ -81,6 +82,7 @@ export function mountInkEditor(root, opts) {
   let lastError = "";
   let pagesRev = 0;             // bumped by every page add/remove/restore: thumbnails moved
   let pageBusy = false;
+  let sel = new Set(), anchor = 0; // thumbnails picked with shift-/⌘-click (Mac filmstrip)
 
   const url = (k = n) => `${api}/edit/docs/${encodeURIComponent(docId)}/pages/${k}`;
   const setStatus = (s) => { $("msg").textContent = s; };
@@ -126,7 +128,9 @@ export function mountInkEditor(root, opts) {
     pickMode();
     const pad = mode === "ipad" ? 0 : mode === "phone" ? 20 : 36;
     const avail = Math.max(200, wrap.clientWidth - pad);
-    const w = Math.round((mode === "mac" ? Math.min(avail, 760) : avail) * zoom);
+    // mac: the page at reading size (≤ 760 px), zoomed = as wide as the window allows; iPad/phone:
+    // the width of the screen, zoomed by pinch or ⤢ (the wrap scrolls; nothing else grows)
+    const w = Math.round(mode === "mac" ? (zoom > 1 ? avail : Math.min(avail, 760)) : avail * zoom);
     scale = w / PW;
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     pageEl.style.width = w + "px";
@@ -366,7 +370,7 @@ export function mountInkEditor(root, opts) {
   for (const [r, name] of TOOLS) $(r).onclick = () => setTool(name);
   $("undo").onclick = undo;
   $("done").onclick = () => close();
-  $("zoom").onclick = () => { zoom = zoom === 1 ? 2 : 1; layout(); };
+  $("zoom").onclick = () => { zoom = zoom === 1 ? 2 : 1; $("zoom").classList.toggle("on", zoom > 1); layout(); };
   for (const [r, d] of [["prev", -1], ["back", -1], ["next", 1], ["fwd", 1]]) $(r).onclick = () => go(n + d);
   listen(document, "keydown", (ev) => {
     if (ev.target === textBox) return;
@@ -374,7 +378,7 @@ export function mountInkEditor(root, opts) {
     if (mod && ev.key === "z") { ev.preventDefault(); undo(); }
     else if (mod && ev.key === "s") { ev.preventDefault(); saver.flush(); }
     else if (mod && ev.shiftKey && (ev.key === "N" || ev.key === "n")) { ev.preventDefault(); if (canPages()) addPage(n, "after"); }
-    else if (mod && ev.key === "Backspace") { ev.preventDefault(); if (canPages()) removePage(n); }
+    else if (mod && ev.key === "Backspace") { ev.preventDefault(); if (canPages()) { if (sel.size > 1) removeMany([...sel]); else removePage(n); } }
     else if (mod) return;
     else if (ev.key === "Escape") { if (!dismiss()) close(); }
     else if (ev.key === "p") setTool("pen");
@@ -395,6 +399,7 @@ export function mountInkEditor(root, opts) {
     const s = $("strip");
     if (+s.dataset.count !== view.page_count) {
       s.dataset.count = view.page_count; s.textContent = "";
+      clearSel();
       const pages = canPages();
       const slot = (k, where) => {  // a blue + between two thumbnails: a blank page there
         const b = document.createElement("button"); b.className = "ie-slot"; b.dataset.slot = k + where;
@@ -404,7 +409,11 @@ export function mountInkEditor(root, opts) {
       for (let k = 1; k <= view.page_count; k++) {
         if (pages && k > 1) slot(k, "before");
         const a = document.createElement("a"); a.href = "#"; a.dataset.n = k;
-        a.onclick = (e) => { e.preventDefault(); go(k); };
+        a.onclick = (e) => {
+          e.preventDefault();
+          if (pages && (e.shiftKey || e.metaKey || e.ctrlKey)) { pick(k, e.shiftKey); return; }
+          clearSel(); go(k);
+        };
         if (pages) a.oncontextmenu = (e) => { e.preventDefault(); thumbMenu(k, e.clientX, e.clientY); };
         const img = document.createElement("img"); img.loading = "lazy"; img.alt = "";
         img.src = thumb(k, 200) + (pagesRev ? "?v=" + pagesRev : "");
@@ -569,6 +578,68 @@ export function mountInkEditor(root, opts) {
     });
     if (ok && gone) pageToast("Page " + k + " removed", () => restore(gone.removed));
   }
+  // several pages at once: highest number first, so the numbers still to go don't move
+  async function removeMany(list) {
+    if (pageBusy) return;
+    hideMenu();
+    const ks = [...new Set(list)].sort((a, b) => b - a);
+    if (ks.length === 1) { clearSel(); return removePage(ks[0]); }
+    let infos;
+    try { infos = await Promise.all(ks.map((k) => pageInfo(k))); } catch (e) { setStatus("Remove failed: " + e.message); return; }
+    if (ks.length >= infos[0].page_count) { setStatus("A notebook keeps at least one page: leave one out."); return; }
+    const inked = infos.filter((i) => (i.strokes || []).length);
+    const ink = inked.reduce((t, i) => t + i.strokes.length, 0);
+    if (inked.length && !(await ask("Remove " + ks.length + " pages?",
+        (inked.length === ks.length ? "They have " : inked.length + " of them have ") + ink + " stroke" + (ink > 1 ? "s" : "") +
+        ". They disappear from the tablet after the next sync; you can restore them from Removed pages."))) return;
+    const gone = [];
+    const ok = await pageOp("Removing " + ks.length + " pages", async () => {
+      let to = n;
+      for (let i = 0; i < ks.length; i++) {
+        try {
+          const j = await post(url(ks[i]) + "/remove", { page_id: infos[i].page_id });
+          gone.push(j.removed); to = j.n;
+        } catch (e) {
+          if (gone.length) { pagesRev++; throw new Error("removed " + gone.length + " of " + ks.length + ", then: " + e.message); }
+          throw e;
+        }
+      }
+      return Math.min(ks[ks.length - 1], to);
+    });
+    clearSel();
+    if (ok && gone.length) pageToast(gone.length + " pages removed", () => pageOp("Restoring " + gone.length + " pages", async () => {
+      let to = n;
+      for (const id of gone.slice().reverse()) to = (await post(docUrl("restore"), { page_id: id })).n;
+      return to;
+    }));
+  }
+  // shift-click: the range from the last picked page (or the one shown); ⌘-click: add/drop one
+  function pick(k, range) {
+    if (range) {
+      const a = anchor || n;
+      sel = new Set();
+      for (let i = Math.min(a, k); i <= Math.max(a, k); i++) sel.add(i);
+    } else {
+      if (!sel.size && k !== n) sel.add(n);
+      if (sel.has(k)) sel.delete(k); else sel.add(k);
+      anchor = k;
+    }
+    if (!anchor) anchor = n;
+    showSel();
+  }
+  function clearSel() { sel = new Set(); anchor = 0; showSel(); }
+  function showSel() {
+    const s = root.querySelector('[data-r="strip"]'), bar = root.querySelector('[data-r="selbar"]');
+    if (!s || !bar) return;
+    for (const a of s.querySelectorAll("a")) a.classList.toggle("sel", sel.has(+a.dataset.n));
+    bar.hidden = sel.size < 2;
+    if (!bar.hidden) { root.querySelector('[data-r="ptoast"]').classList.remove("show"); clearTimeout(toastTimer); }
+    $("selMsg").textContent = sel.size + " pages selected";
+    $("selRemove").textContent = "Remove " + sel.size + " pages";
+  }
+  $("selRemove").onclick = () => removeMany([...sel]);
+  $("selClear").onclick = clearSel;
+
   function restore(pageId) {
     return pageOp("Restoring", async () => (await post(docUrl("restore"), { page_id: pageId })).n);
   }
@@ -612,6 +683,14 @@ export function mountInkEditor(root, opts) {
     ]);
   }
   function thumbMenu(k, x, y) {
+    if (sel.size > 1 && sel.has(k)) {
+      openMenu([
+        { act: "remove-sel", icon: "🗑", danger: true, label: "Remove " + sel.size + " pages…", fn: () => removeMany([...sel]) },
+        "-",
+        { act: "clear-sel", icon: "✕", label: "Clear selection", fn: clearSel },
+      ], [x, y]);
+      return;
+    }
     openMenu([
       { act: "add-after", icon: "+", label: "Add page after", fn: () => addPage(k, "after") },
       { act: "add-before", icon: "+", label: "Add page before", fn: () => addPage(k, "before") },
@@ -624,6 +703,7 @@ export function mountInkEditor(root, opts) {
   // Escape / a tap outside: the top-most overlay goes; false when none was open
   function dismiss() {
     if (!$("dialog").hidden) { $("dlgCancel").click(); return true; }
+    if (sel.size && $("menu").hidden) { clearSel(); return true; }
     if (!$("menu").hidden) { hideMenu(); return true; }
     if (!$("removed").hidden) { $("removed").hidden = true; hideMenu(); return true; }
     return false;

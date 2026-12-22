@@ -33,13 +33,25 @@
 .ink-ed [data-r="saved"].err { color: var(--warn); font-weight: 600; }
 .ink-ed [data-r="banner"] { display: none; padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn); }
 .ink-ed [data-r="banner"].show { display: block; }
-.ink-ed .ie-body { display: flex; min-height: 0; }
+/* grid rows/flex items default to min-width: auto, so a zoomed page widened the whole editor and
+   pushed the toolbar off screen (2026-12-22); only the page area scrolls */
+.ink-ed > *, .ink-ed header > * { min-width: 0; }
+.ink-ed .ie-body { display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+.ink-ed [data-r="wrap"] { min-width: 0; }
 .ink-ed [data-r="strip"] { display: none; width: 92px; flex: none; overflow-y: auto; padding: 10px 12px; gap: 10px; flex-direction: column;
                            border-right: 1px solid var(--line); background: var(--bg); }
 .ink-ed [data-r="strip"] a { display: block; position: relative; flex: none; height: 96px; background: #fff; border: 1px solid var(--line); border-radius: 3px; }
 .ink-ed [data-r="strip"] a img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .ink-ed [data-r="strip"] a span { position: absolute; right: 4px; bottom: 1px; font-size: 10px; color: #999; }
 .ink-ed [data-r="strip"] a.cur { outline: 2px solid var(--sel); }
+.ink-ed [data-r="strip"] a.sel { outline: 2px solid var(--sel); background: #dbeafe; }
+.ink-ed [data-r="strip"] a.sel img { opacity: .75; }
+.ink-ed [data-r="strip"] a.sel::after { content: "✓"; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%;
+                                       background: var(--sel); color: #fff; font: 700 10px/16px system-ui; text-align: center; }
+.ink-ed [data-r="selbar"] { position: fixed; z-index: 8; left: 104px; bottom: 36px; display: flex; align-items: center; gap: 8px;
+                            background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 10px;
+                            padding: 6px 6px 6px 12px; box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 13px; }
+.ink-ed [data-r="selbar"] .ie-danger-txt { color: #dc2626; font-weight: 600; }
 .ink-ed [data-r="wrap"] { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 18px; touch-action: none; }
 .ink-ed [data-r="page"] { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); border-radius: 2px; }
 /* App.scss sizes every canvas (width/height auto !important, max-height) for react-pdf; not these */
@@ -74,7 +86,9 @@
 .ink-ed [data-r="menu"] small { color: var(--muted); font-size: 11.5px; }
 .ink-ed [data-r="menu"] small:empty, .ink-ed [data-r="menu"] kbd:empty { display: none; }
 .ink-ed [data-r="menu"] kbd { font: 11px system-ui, sans-serif; color: var(--muted); background: none; padding: 0; }
-.ink-ed .danger, .ink-ed [data-r="menu"] .danger, .ink-ed [data-r="menu"] .danger i { color: #dc2626; }
+.ink-ed [data-r="menu"] .danger, .ink-ed [data-r="menu"] .danger i { color: #dc2626; }
+@media (prefers-color-scheme: dark) { .ink-ed [data-r="menu"] .danger, .ink-ed [data-r="menu"] .danger i { color: #f87171; } }
+.ink-ed [data-r="menu"] .danger:hover, .ink-ed [data-r="menu"] .danger:focus-visible { background: rgba(220,38,38,.12); }
 .ink-ed [data-r="menu"] hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); opacity: 1; }
 .ink-ed [data-r="menu"].sheet { left: 0 !important; right: 0; top: auto !important; bottom: 0; border-radius: 16px 16px 0 0;
                                 padding: 18px 14px calc(18px + env(safe-area-inset-bottom)); font-size: 16px; }
@@ -101,7 +115,8 @@
 .ink-ed [data-r="dialog"] b { font-size: 17px; }
 .ink-ed [data-r="dialog"] p { margin: 8px 0 14px; color: var(--muted); font-size: 13.5px; }
 .ink-ed .ie-row { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.ink-ed button.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+/* only the confirm box's Remove is a solid red button; menu rows marked .danger keep a clear background */
+.ink-ed [data-r="dlgOk"] { background: #dc2626; color: #fff; border-color: #dc2626; }
 .ink-ed [data-r="removed"] { width: min(94vw, 480px); max-height: 80vh; overflow: auto; }
 .ink-ed [data-r="removed"] .ie-row { justify-content: space-between; margin-bottom: 6px; }
 .ink-ed .ie-rm { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
