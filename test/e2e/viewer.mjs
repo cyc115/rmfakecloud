@@ -42,9 +42,8 @@ await ctx.addInitScript(() => {
   window.__shownPage = () => {
     const f = document.querySelector('input[aria-label="Page number"]');
     if (f) return Number(f.value);
-    const r = document.querySelector('[data-testid="reader-page"]');
-    const m = r && r.textContent.match(/Page (\d+) \//);
-    return m ? Number(m[1]) : null;
+    const r = document.querySelector('[data-testid="mobile-reader"]');
+    return r ? Number(r.dataset.page) : null;
   };
 });
 await ctx.addInitScript(([c, t]) => {
@@ -97,7 +96,12 @@ async function open(label, search, expectPage) {
     // Next: the arrow (desktop) or the next thumbnail (phone filmstrip)
     const nextBtn = p.locator('button[aria-label="Next page"]');
     if (await nextBtn.count()) await nextBtn.click();
-    else await p.locator(`[data-testid="filmstrip"] [data-thumb="${shown + 1}"]`).click();
+    else {
+      // the phone reader opens clean, page only: a tap on the page shows the filmstrip
+      if (await p.locator('[data-testid="reader-top"]').count()) { r.error = "the reader opened with its bars showing"; failed = true; }
+      await p.locator('[data-testid="page-area"]').click();
+      await p.locator(`[data-testid="filmstrip"] [data-thumb="${shown + 1}"]`).click();
+    }
     try {
       await p.waitForFunction((want) => {
         const c = document.querySelector(".react-pdf__Page canvas");
@@ -130,6 +134,8 @@ const waitPage = (p, n) => p.waitForFunction((want) => {
 // swipe left/right on the page, then tap and drag the scrubber
 async function touchChecks(p, cdp, start) {
   const out = {};
+  // the bars shown for paging hide by themselves (phone reader)
+  if (await p.locator('[data-testid="mobile-reader"]').count()) await p.locator('[data-bars="hidden"]').waitFor({ timeout: 8000 });
   const area = await p.locator('[data-testid="page-area"]').boundingBox();
   const y = area.y + Math.min(area.height, 600) / 2;
   const swipe = async (x0, x1) => {
@@ -160,10 +166,13 @@ async function touchChecks(p, cdp, start) {
 
   if (await p.locator('[data-testid="mobile-reader"]').count()) {
     const tapAt = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+    // a tap shows the bars, they hide by themselves
+    await p.screenshot({ path: `${out_dir}/immersive.png` });
     await p.touchscreen.tap(tapAt.x, tapAt.y);
     await p.waitForTimeout(300);
-    if (await p.locator('[data-testid="reader-top"]').count()) throw new Error("a tap did not hide the bars");
-    await p.screenshot({ path: `${out_dir}/immersive.png` });
+    if (!(await p.locator('[data-testid="reader-top"]').count())) throw new Error("a tap did not show the bars");
+    await p.waitForTimeout(4500);
+    if (await p.locator('[data-testid="reader-top"]').count()) throw new Error("the bars did not hide by themselves");
     await p.touchscreen.tap(tapAt.x, tapAt.y);
     await p.waitForTimeout(300);
     if (!(await p.locator('[data-testid="reader-top"]').count())) throw new Error("a second tap did not show the bars");

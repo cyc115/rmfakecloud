@@ -1,6 +1,8 @@
-/* rm Edit, the viewer's edit mode (inkCanvas.js). One page, three layouts (mockup approved
-   2026-12-22): mac = title bar + toolbar, filmstrip, status bar; ipad = full-screen page with a
-   floating toolbar pill; phone = title bar, tools in a bottom dock. Everything saves by itself. */
+/* rm Edit, the viewer's edit mode (inkCanvas.js). Toolbar mockup /mnt/project-files/rm-edit/toolbar
+   (2026-12-22, Mike: "looks good"): the drawing tools in one segmented group in the middle, undo/redo
+   beside them, document controls on the right, "Saved" a dot by the title. mac = bar + filmstrip;
+   ipad = full-screen page, three floating pills (tool pill dockable to a side); phone = title bar,
+   tools in a bottom dock. Everything saves by itself. */
 .ink-ed { --bg: #f4f4f5; --fg: #111; --muted: #666; --line: #e2e2e2; --chip: #fff; --accent: #0f172a;
           --warn-bg: #fff7ed; --warn: #c2410c; --sel: #2563eb; --bar: #fbfbfb; --ok: #15803d; }
 @media (prefers-color-scheme: dark) {
@@ -25,12 +27,47 @@
 .ink-ed button:disabled { opacity: .4 !important; cursor: default; background-color: var(--chip) !important; color: var(--fg) !important; border-color: var(--line); }
 .ink-ed button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .ink-ed [data-r="done"] { font-weight: 600; }
-.ink-ed .ie-lbl { display: none; }
-.ink-ed [data-r="penDot"] { width: 14px; height: 14px; border-radius: 50%; background: #111; border: 1px solid rgba(127,127,127,.4); margin: 0 4px; flex: none; }
-.ink-ed [data-r="pageNo"] { color: var(--muted); font-size: 12px; min-width: 40px; text-align: center; }
-.ink-ed [data-r="saved"] { font-size: 12px; color: var(--muted); white-space: nowrap; padding: 0 4px; min-width: 52px; text-align: center; }
-.ink-ed [data-r="saved"].ok { color: var(--ok); }
-.ink-ed [data-r="saved"].err { color: var(--warn); font-weight: 600; }
+.ink-ed [data-r="pageNo"] { color: var(--muted); font-size: 12px; min-width: 44px; text-align: center; white-space: nowrap; }
+/* the header: left (Done, title), tools in the middle, document controls on the right */
+.ink-ed .ie-left, .ink-ed .ie-right { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; }
+.ink-ed .ie-right { justify-content: flex-end; gap: 2px; }
+.ink-ed [data-r="toolsHome"] { flex: none; }
+.ink-ed [data-r="tools"] { display: flex; align-items: center; gap: 2px; }
+.ink-ed .ie-well { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--well); margin-right: 6px; }
+.ink-ed { --well: #ececef; --hover: rgba(0,0,0,.06); }
+@media (prefers-color-scheme: dark) { .ink-ed { --well: #2e2e34; --hover: rgba(255,255,255,.08); } }
+.ink-ed .ie-t, .ink-ed .ie-flat { border: 0; background: transparent; min-width: 0; padding: 0; height: 34px; color: var(--fg); }
+.ink-ed .ie-t { width: 44px; position: relative; border-radius: 8px; font-size: 16px; }
+.ink-ed .ie-flat { width: 34px; border-radius: 8px; font-size: 16px; }
+.ink-ed .ie-t:hover, .ink-ed .ie-flat:hover:not(:disabled) { background: var(--hover); }
+.ink-ed button.ie-t.on { background: var(--chip); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+@media (prefers-color-scheme: dark) { .ink-ed button.ie-t.on { background: #f4f4f5; color: #111; } }
+.ink-ed button.ie-flat.on { background: var(--accent); color: var(--bg); }
+.ink-ed .ie-flat:disabled { background-color: transparent !important; }
+.ink-ed .ie-ic { line-height: 1; } .ink-ed .ie-tx { font-weight: 700; font-size: 14px; }
+.ink-ed .ie-sw { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 16px; height: 3px; border-radius: 2px; background: currentColor; }
+.ink-ed .ie-caret { position: absolute; right: 3px; bottom: 2px; font-size: 8px; color: var(--muted); display: none; }
+.ink-ed .ie-t.on .ie-caret { display: block; }
+.ink-ed button.ie-t.on .ie-caret { color: #888; }
+/* Saved: a dot by the title (green saved, amber editing/saving, red not saved, with its words) */
+.ink-ed [data-r="saved"] { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; vertical-align: middle; font-size: 11.5px; font-weight: 600; color: var(--warn); }
+.ink-ed .ie-dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; display: inline-block; }
+.ink-ed [data-r="saved"].ok .ie-dot { background: var(--ok); }
+.ink-ed [data-r="saved"].busy .ie-dot { background: #f59e0b; }
+.ink-ed [data-r="saved"].err .ie-dot { background: #dc2626; }
+.ink-ed [data-r="saved"]:not(.err) .ie-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* pen options: colours + thickness, under the tool (beside it when docked; above the dock on the phone) */
+.ink-ed [data-r="opts"] { position: fixed; z-index: 12; padding: 10px; border-radius: 12px; background: var(--chip); color: var(--fg);
+                          border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.22); min-width: 220px; }
+.ink-ed [data-r="opts"] .ie-lab { color: var(--muted); font-size: 11px; margin: 0 0 6px; }
+.ink-ed .ie-sws, .ink-ed .ie-ths { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.ink-ed .ie-ths { margin-bottom: 0; }
+.ink-ed [data-r="opts"] .ie-s { width: 30px; height: 30px; min-width: 0; padding: 0; border-radius: 50%; border: 2px solid transparent; background: transparent; }
+.ink-ed [data-r="opts"] .ie-s i { width: 20px; height: 20px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 1px rgba(127,127,127,.45); }
+.ink-ed [data-r="opts"] .ie-s.on, .ink-ed [data-r="opts"] .ie-th.on { border-color: var(--sel); }
+.ink-ed [data-r="opts"] .ie-th { width: 40px; height: 30px; min-width: 0; padding: 0; border-radius: 8px; border: 1.5px solid var(--line); background: transparent; }
+.ink-ed [data-r="opts"] .ie-th i { width: 20px; border-radius: 3px; background: var(--fg); display: block; }
+.ink-ed [data-r="opts"] .ie-s:hover, .ink-ed [data-r="opts"] .ie-th:hover { background: var(--hover); }
 .ink-ed [data-r="banner"] { display: none; padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn); }
 .ink-ed [data-r="banner"].show { display: block; }
 /* grid rows/flex items default to min-width: auto, so a zoomed page widened the whole editor and
@@ -66,13 +103,11 @@
 .ink-ed [data-r="toast"] { display: none; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom));
                            background: rgba(17,17,17,.85); color: #fff; font-size: 12px; padding: 6px 12px; border-radius: 12px; white-space: nowrap;
                            pointer-events: none; z-index: 5; transition: opacity .6s; }
-.ink-ed [data-r="check"], .ink-ed [data-r="back"], .ink-ed [data-r="fwd"] { display: none; }
+.ink-ed [data-r="back"], .ink-ed [data-r="fwd"] { display: none; }
 
 /* pages: Page ▾ (mac) / ⋯ (iPad, phone), the menu or sheet, + slots in the filmstrip, Undo toast,
    confirm box, Removed pages panel (mockup /mnt/project-files/rm-edit/pages, 2026-12-22) */
-.ink-ed [data-r="pageBtn"][hidden] { display: none; }
-.ink-ed .ie-more { font-weight: 700; letter-spacing: 1px; }
-.ink-ed.mac .ie-more { display: none; }
+.ink-ed [data-r="pageBtn"] { font-weight: 700; letter-spacing: 1px; }
 .ink-ed [data-r="scrim"] { position: fixed; inset: 0; z-index: 9; }
 .ink-ed [data-r="scrim"].dim { background: rgba(0,0,0,.32); }
 .ink-ed [hidden] { display: none !important; }
@@ -125,24 +160,50 @@
 .ink-ed .ie-rm small { color: var(--muted); font-size: 12px; }
 .ink-ed .ie-sheet { flex: none; width: 34px; height: 44px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
 
-/* mac: labels on the tools, filmstrip */
-.ink-ed.mac .ie-lbl { display: inline; }
+/* mac: filmstrip */
 .ink-ed.mac [data-r="strip"] { display: flex; }
+/* narrow Mac windows: the title gives way first */
+@media (max-width: 1100px) { .ink-ed.mac .ie-title small { display: none; } }
 
-/* ipad: the header becomes a floating pill over a full-screen page */
+/* ipad: a full-screen page under three floating pills: Done, the tools, the page controls */
 .ink-ed.ipad { grid-template-rows: 1fr; }
-.ink-ed.ipad header { position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); top: max(12px, env(safe-area-inset-top));
-                      border: 1px solid var(--line); border-radius: 14px; padding: 5px 6px; box-shadow: 0 6px 20px rgba(0,0,0,.14); background: var(--chip); }
-.ink-ed.ipad .ie-title, .ink-ed.ipad [data-r="status"] { display: none; }
+.ink-ed.ipad header { position: fixed; z-index: 4; left: 0; right: 0; top: max(12px, env(safe-area-inset-top)); padding: 0 12px;
+                      background: transparent; border: 0; pointer-events: none; justify-content: space-between; }
+.ink-ed.ipad header > * { pointer-events: auto; }
+.ink-ed.ipad .ie-left, .ink-ed.ipad .ie-right { flex: none; }
+.ink-ed.ipad [data-r="done"], .ink-ed.ipad [data-r="tools"], .ink-ed.ipad .ie-right {
+  background: var(--chip); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.14); padding: 4px; }
+.ink-ed.ipad [data-r="done"] { height: 44px; padding: 0 14px; }
+.ink-ed.ipad [data-r="tools"] { cursor: grab; touch-action: none; }
+.ink-ed.ipad .ie-well { background: transparent; padding: 0; margin-right: 2px; }
+.ink-ed.ipad [data-r="status"], .ink-ed.ipad .ie-navsep, .ink-ed.ipad .ie-title small, .ink-ed.ipad [data-r="title"] { display: none; }
+.ink-ed.ipad .ie-title { flex: none; } /* only the Saved dot, beside Done */
+/* docked to a side: a vertical strip, centred on the edge */
+.ink-ed.ipad.dock-l [data-r="tools"], .ink-ed.ipad.dock-r [data-r="tools"] { position: fixed; top: 50%; transform: translateY(-50%); flex-direction: column; }
+.ink-ed.ipad.dock-l [data-r="tools"] { left: 12px; } .ink-ed.ipad.dock-r [data-r="tools"] { right: 12px; }
+.ink-ed.ipad.dock-l .ie-well, .ink-ed.ipad.dock-r .ie-well { flex-direction: column; margin: 0 0 2px; }
 .ink-ed.ipad [data-r="wrap"] { padding: 64px 0 0; }
 .ink-ed.ipad [data-r="page"] { box-shadow: none; border-radius: 0; }
 .ink-ed.ipad [data-r="banner"] { position: fixed; top: 0; left: 0; right: 0; z-index: 3; text-align: center; }
 .ink-ed.ipad [data-r="toast"] { display: block; }
 
 /* phone: page arrows in the title bar, tools in a bottom dock */
-.ink-ed.phone [data-r="back"], .ink-ed.phone [data-r="fwd"], .ink-ed.phone [data-r="check"] { display: inline-flex; }
-.ink-ed.phone [data-r="nav"], .ink-ed.phone [data-r="status"], .ink-ed.phone .ie-navsep { display: none; }
+.ink-ed.phone [data-r="back"], .ink-ed.phone [data-r="fwd"] { display: inline-flex; }
+.ink-ed.phone [data-r="nav"], .ink-ed.phone [data-r="status"], .ink-ed.phone .ie-navsep,
+.ink-ed.phone [data-r="zoom"], .ink-ed.phone [data-r="pen2"], .ink-ed.phone [data-r="pen3"], .ink-ed.phone [data-r="redo"] { display: none; }
+.ink-ed.phone .ie-right { flex: none; }
+.ink-ed.phone .ie-well { background: transparent; padding: 0; margin: 0; flex: 1; justify-content: space-between; }
+.ink-ed.phone .ie-t { width: 48px; height: 42px; }
+.ink-ed.phone button.ie-t.on { background: var(--accent); color: var(--bg); }
+.ink-ed.phone [data-r="undo"] { width: 48px; height: 42px; }
+.ink-ed.phone [data-r="opts"] { left: 10px !important; right: 10px; top: auto !important; bottom: calc(78px + env(safe-area-inset-bottom)); }
+.ink-ed.phone [data-r="opts"] .ie-lab { display: none; }
+.ink-ed.phone [data-r="opts"] { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.ink-ed.phone [data-r="opts"] .ie-sws, .ink-ed.phone [data-r="opts"] .ie-ths { margin: 0; }
 .ink-ed.phone [data-r="wrap"] { padding: 10px; }
 .ink-ed.phone [data-r="tools"] { grid-row: 4; justify-content: space-between; margin: 8px 10px calc(10px + env(safe-area-inset-bottom));
                                  background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
-.ink-ed.phone [data-r="tools"] .ie-sep, .ink-ed.phone [data-r="penDot"] { display: none; }
+.ink-ed.phone [data-r="tools"] .ie-sep { display: none; }
+
+/* the selected colour / thickness: a ring, not the dark "on" fill of the toolbar buttons */
+.ink-ed [data-r="opts"] button.on { background: transparent; color: var(--fg); }

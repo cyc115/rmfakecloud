@@ -9,17 +9,30 @@ import { swipeStep, TAP_SLOP_PX } from "./scrub";
 
 // reMarkable pages are 1404 x 1872
 const PAGE_RATIO = 1404 / 1872;
-const bar = { position: "relative", flex: "none", zIndex: 2, background: "#212529", color: "#f8f9fa" };
+// the bars float over the page, so showing them never resizes or redraws it
+const bar = { position: "absolute", left: 0, right: 0, zIndex: 2, background: "#212529", color: "#f8f9fa" };
 const roundBtn = { width: 44, height: 44, border: 0, borderRadius: 22, background: "#343a40", color: "#f8f9fa",
   display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none" };
 
-// MobileReader the phone viewer: the page fills the screen; a tap on it shows
-// or hides the bars (top: back, title, page N/M, tags, more; bottom: tag
-// chips that jump to their page, previous, scrubber, next). Swipe to page.
+// bars hide by themselves this long after the last touch on them
+export const HIDE_MS = 4000;
+
+// MobileReader the phone and iPad viewer: it opens on the page alone; a tap on
+// it shows or hides the bars (top: back, title, page N/M, Write, tags, more;
+// bottom: filmstrip and scrubber), which hide again HIDE_MS after the last
+// touch on them. Swipe to page.
 export default function MobileReader({ file, page, pages, loaded, goTo, documentProps, onBack,
   docTagList, pageTags, tagged, editTags, busy, suggest, pageId, onDownloadPdf, onDownloadRmdoc, onWrite }) {
-  const [chrome, setChrome] = useState(true);
+  const [chrome, setChrome] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [poked, setPoked] = useState(0);
+  const poke = () => setPoked((n) => n + 1);
+  useEffect(() => {
+    if (!chrome || sheet || menu) return undefined;
+    const id = setTimeout(() => setChrome(false), HIDE_MS);
+    return () => clearTimeout(id);
+  }, [chrome, sheet, menu, poked]);
   // the page whose canvas is on screen (lags `page` while the next one draws)
   const [drawn, setDrawn] = useState(page);
   const box = useRef(null);
@@ -64,6 +77,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
   const onTap = () => {
     if (swiped.current) { swiped.current = false; return; }
     setChrome((v) => !v);
+    poke();
   };
 
   const name = file.data?.name || "";
@@ -71,10 +85,10 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
   const tagCount = docTagList.length + (pageTags ? pageTags.length : 0);
 
   return (
-    <div className="mobile-reader" data-testid="mobile-reader"
+    <div className="mobile-reader" data-testid="mobile-reader" data-page={page} data-bars={chrome ? "shown" : "hidden"}
       style={{ position: "fixed", inset: 0, zIndex: 1040, background: "#111315", overflow: "hidden", display: "flex", flexDirection: "column" }}>
       {chrome && (
-        <div data-testid="reader-top" style={{ ...bar, padding: "8px 8px 8px 4px", borderBottom: "1px solid #343a40", display: "flex", alignItems: "center", gap: 4 }}>
+        <div data-testid="reader-top" onPointerDown={poke} style={{ ...bar, top: 0, padding: "8px 8px 8px 4px", borderBottom: "1px solid #343a40", display: "flex", alignItems: "center", gap: 4 }}>
           <button type="button" aria-label="Back to folder" onClick={onBack}
             style={{ ...roundBtn, background: "transparent", fontSize: 20 }}><FaChevronLeft /></button>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -91,7 +105,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
             style={{ height: 36, padding: "0 12px", border: "1px solid #6c757d", borderRadius: 18, background: "transparent", color: "#f8f9fa", fontSize: 14 }}>
             Tags{tagCount ? ` ${tagCount}` : ""}
           </button>
-          <Dropdown align="end">
+          <Dropdown align="end" onToggle={(open) => { setMenu(open); poke(); }}>
             <Dropdown.Toggle as="button" type="button" aria-label="More" className="no-caret"
               style={{ ...roundBtn, background: "transparent" }}><FaEllipsis /></Dropdown.Toggle>
             <Dropdown.Menu>
@@ -124,7 +138,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
         </div>
 
         {chrome && loaded && (
-          <div data-testid="reader-bottom" style={{ ...bar, padding: "8px 0 10px", borderTop: "1px solid #343a40" }}>
+          <div data-testid="reader-bottom" onPointerDown={poke} style={{ ...bar, bottom: 0, padding: "8px 0 10px", borderTop: "1px solid #343a40" }}>
             <Filmstrip page={page} pages={pages} tagged={tagged} onPick={goTo} />
             <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 14px", fontSize: 12, color: "#adb5bd" }}>
               <span>1</span>
