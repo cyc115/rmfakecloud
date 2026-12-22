@@ -177,6 +177,66 @@ async function menu(page, act) {
   await page.locator(`[data-r="menu"] [data-act="${act}"]`).click();
 }
 
+// Every visible control of the editor, at rest and hovered: inside the window, its label readable
+// (WCAG contrast >= 3 against the background it is really drawn on), and the editor no wider than
+// the window. Missed before 2026-12-22: a red-on-red menu row and a zoom that pushed the toolbar
+// off screen, because the test clicked through without looking at what it drew.
+async function audit(s, label, scope = ".ink-ed") {
+  const { page } = s;
+  const geo = await page.evaluate(() => {
+    const r = document.querySelector(".ink-ed");
+    return { over: r.scrollWidth - r.clientWidth, w: window.innerWidth, h: window.innerHeight };
+  });
+  ok(geo.over <= 1, `${label}: editor fits the window (${geo.over}px over)`);
+  const n = await page.locator(`${scope} button:visible`).count();
+  const bad = [];
+  for (let i = 0; i < n; i++) {
+    const b = page.locator(`${scope} button:visible`).nth(i);
+    const box = await b.boundingBox();
+    if (!box) continue;
+    const name = (await b.getAttribute("data-r")) || (await b.getAttribute("data-act")) || (await b.getAttribute("data-slot")) || (await b.innerText()).trim().slice(0, 20);
+    if (box.x < -1 || box.y < -1 || box.x + box.width > geo.w + 1 || box.y + box.height > geo.h + 1) { bad.push(`${name} off screen`); continue; }
+    if (await b.getAttribute("data-slot")) continue;  // the + between thumbnails is drawn only on hover (::after)
+    for (const state of ["rest", "hover"]) {
+      if (state === "hover") await b.hover({ force: true });
+      const c = await b.evaluate((el) => {
+        const rgba = (v) => { const m = (v.match(/[\d.]+/g) || []).map(Number); return [m[0] || 0, m[1] || 0, m[2] || 0, m.length > 3 ? m[3] : 1]; };
+        const lum = ([r, g, b]) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        // the background actually under the label: blend translucent layers up to the first solid one
+        const layers = [];
+        for (let e = el; e; e = e.parentElement) { const v = rgba(getComputedStyle(e).backgroundColor); if (v[3] > 0) { layers.push(v); if (v[3] >= 1) break; } }
+        let bg = [255, 255, 255];
+        if (layers.length && layers[layers.length - 1][3] >= 1) bg = layers[layers.length - 1].slice(0, 3);
+        for (let i = layers.length - 2; i >= 0; i--) { const [r, g, b, a] = layers[i]; bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)]; }
+        const st = getComputedStyle(el);
+        const fg = rgba(st.color);
+        const [l1, l2] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+        return { ratio: (l1 + 0.05) / (l2 + 0.05), op: +st.opacity, disabled: el.disabled, fg: st.color, bg: `rgb(${bg.map(Math.round)})` };
+      });
+      if (!c.disabled && c.ratio < 3) bad.push(`${name} ${state}: ${c.fg} on ${c.bg} (${c.ratio.toFixed(1)}:1)`);
+    }
+  }
+  await page.mouse.move(1, 1);
+  ok(bad.length === 0, `${label}: ${n} controls on screen and readable at rest and on hover ${bad.length ? JSON.stringify(bad.slice(0, 6)) : ""}`);
+  await page.screenshot({ path: `${out}/${label.replace(/[^\w-]+/g, "_")}.png` });
+}
+
+// ⤢ zoom: bigger page, but the toolbar stays on screen and only the page area scrolls
+async function zoomCheck(s, name, mac) {
+  const { page } = s;
+  const before = (await canvasBox(page)).width;
+  await page.locator('[data-r="zoom"]').click();
+  await page.waitForTimeout(200);
+  const after = (await canvasBox(page)).width;
+  const wrapW = await page.locator('[data-r="wrap"]').evaluate((w) => w.clientWidth);
+  ok(after > before, `${name}: zoom makes the page bigger (${Math.round(before)} -> ${Math.round(after)}px)`);
+  if (mac) ok(after <= wrapW, `${name}: zoomed page fits the window width (${Math.round(after)} <= ${wrapW})`);
+  await audit(s, `${name} zoomed`, ".ink-ed header");
+  await page.locator('[data-r="zoom"]').click();
+  await page.waitForTimeout(200);
+  ok(Math.abs((await canvasBox(page)).width - before) < 2, `${name}: zoom again returns to the normal size`);
+}
+
 // 7. pages: add (+ Undo), remove with/without asking, Removed pages -> Restore
 async function pagesFlow(s, name, mac) {
   const { page } = s;
@@ -198,10 +258,20 @@ async function pagesFlow(s, name, mac) {
   await page.locator('[data-r="prev"], [data-r="back"]').locator("visible=true").first().click();
   ok(await pageNoIs(page, "1/2"), `${name}: on page 1`);
   from = s.log.length;
-  await menu(page, "remove");
+  await page.locator('[data-r="pageBtn"]').click();
+  const rm = page.locator('[data-r="menu"] [data-act="remove"]');
+  await rm.hover();
+  // the Remove row stays readable while hovered (red text on a red row shipped once, 2026-12-22)
+  const look = await rm.evaluate((b) => { const c = getComputedStyle(b); return { fg: c.color, bg: c.backgroundColor, text: b.innerText }; });
+  const rgb = (v) => (v.match(/[\d.]+/g) || []).map(Number);
+  const [fr, fg, fb] = rgb(look.fg), [br, bg, bb, ba = 1] = rgb(look.bg);
+  ok(/Remove/.test(look.text) && (ba < 0.3 || Math.abs(fr - br) + Math.abs(fg - bg) + Math.abs(fb - bb) > 200),
+    `${name}: Remove row readable on hover (${look.fg} on ${look.bg})`);
+  await audit(s, `${name} page menu`, '[data-r="menu"]');
+  await rm.click();
   await page.locator('[data-r="dialog"]').filter({ hasText: "2 strokes" }).waitFor({ timeout: 5000 });
   ok(s.log.length === from, `${name}: nothing removed before confirming`);
-  await page.screenshot({ path: `${out}/${name}-confirm.png` });
+  await audit(s, `${name} confirm`, '[data-r="dialog"]');
   await page.locator('[data-r="dlgOk"]').click();
   op = await waitOp(s, from, /\/remove$/);
   ok(op && op.body.page_id === "p1", `${name}: Remove → remove p1`);
@@ -211,7 +281,7 @@ async function pagesFlow(s, name, mac) {
   await menu(page, "removed");
   const row = page.locator('[data-r="removed"] .ie-rm').filter({ hasText: "Was page 1" });
   await row.waitFor({ timeout: 5000 });
-  await page.screenshot({ path: `${out}/${name}-removed.png` });
+  await audit(s, `${name} removed pages`, '[data-r="removed"]');
   from = s.log.length;
   await row.getByText("Restore").click();
   op = await waitOp(s, from, /\/restore$/);
@@ -232,6 +302,37 @@ async function pagesFlow(s, name, mac) {
   ok(op && op.path.includes("/pages/3/insert") && op.body.where === "before", `${name}: thumbnail menu → Add page before 3`);
   ok(await pageNoIs(page, "3/4"), `${name}: 4 pages, on the new page 3`);
   ok(await page.locator('[data-r="strip"] a').count() === 4, `${name}: filmstrip rebuilt with 4 pages`);
+  // thumbnail menu readable too
+  await page.locator('[data-r="strip"] a[data-n="1"]').click({ button: "right" });
+  await audit(s, `${name} thumbnail menu`, '[data-r="menu"]');
+  await page.keyboard.press("Escape");
+  // shift-click thumbnails 1..3, then remove them together; one Undo brings all three back
+  await page.locator('[data-r="strip"] a[data-n="1"]').click();
+  await pageNoIs(page, "1/4");
+  await page.locator('[data-r="strip"] a[data-n="3"]').click({ modifiers: ["Shift"] });
+  ok(await page.locator('[data-r="strip"] a.sel').count() === 3, `${name}: shift-click selects pages 1-3`);
+  await page.locator('[data-r="selbar"]').filter({ hasText: "3 pages selected" }).waitFor({ timeout: 3000 });
+  await audit(s, `${name} selection bar`, '[data-r="selbar"]');
+  ok(await page.locator('[data-r="ptoast"]').isHidden(), `${name}: the selection bar replaces an old toast (no overlap)`);
+  await page.locator('[data-r="strip"] a[data-n="4"]').click({ modifiers: ["Meta"] });
+  ok(await page.locator('[data-r="strip"] a.sel').count() === 4, `${name}: ⌘-click adds page 4`);
+  await page.locator('[data-r="strip"] a[data-n="4"]').click({ modifiers: ["Meta"] });
+  ok(await page.locator('[data-r="strip"] a.sel').count() === 3, `${name}: ⌘-click again drops it`);
+  from = s.log.length;
+  await page.locator('[data-r="selRemove"]').click();
+  await page.locator('[data-r="dialog"]').filter({ hasText: "Remove 3 pages?" }).waitFor({ timeout: 5000 });
+  await page.locator('[data-r="dlgOk"]').click();
+  for (let i = 0; i < 60 && s.log.slice(from).filter((x) => /\/remove$/.test(x.path)).length < 3; i++) await page.waitForTimeout(100);
+  const rms = s.log.slice(from).filter((x) => /\/remove$/.test(x.path)).map((x) => x.path.match(/pages\/(\d+)/)[1]);
+  ok(rms.join(",") === "3,2,1", `${name}: removes pages 3, 2, 1 in that order (${rms})`);
+  ok(await pageNoIs(page, "1/1"), `${name}: one page left`);
+  await page.locator('[data-r="ptoast"]').filter({ hasText: "3 pages removed" }).waitFor({ timeout: 5000 });
+  from = s.log.length;
+  await page.locator('[data-r="ptoastUndo"]').click();
+  for (let i = 0; i < 60 && s.log.slice(from).filter((x) => /\/restore$/.test(x.path)).length < 3; i++) await page.waitForTimeout(100);
+  ok(s.log.slice(from).filter((x) => /\/restore$/.test(x.path)).length === 3, `${name}: Undo restores all three`);
+  ok(await pageNoIs(page, "/4"), `${name}: 4 pages again`);
+  ok(await page.locator('[data-r="selbar"]').isHidden(), `${name}: selection cleared`);
 }
 async function canvasBox(page) { return page.locator('[data-r="live"]').boundingBox(); }
 // page units (x -702..702, y 0..1872) to screen
@@ -260,6 +361,8 @@ async function run(name, ctxOpts, phone) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   ok(wide <= 1, `${name}: no sideways scroll (${wide}px)`);
   await page.screenshot({ path: `${out}/${name}-open.png` });
+  await audit(s, `${name} editor`);
+  await zoomCheck(s, name, !phone && !ctxOpts.hasTouch);
   if (live) { await s.browser.close(); return s.errors; }
 
   let box = await canvasBox(page);
@@ -316,7 +419,8 @@ async function run(name, ctxOpts, phone) {
 }
 
 const cases = [
-  ["mac", { viewport: { width: 1280, height: 820 } }, false],
+  ["mac", { viewport: { width: 1280, height: 820 }, colorScheme: "dark" }, false],  // Mike's Mac is in dark mode
+  ["mac-light", { viewport: { width: 960, height: 990 }, colorScheme: "light" }, false],  // his window size, light
   ["ipad", { ...devices["iPad Pro 11"] }, false],
   ["phone", { ...devices["iPhone 13"] }, true],
 ];
