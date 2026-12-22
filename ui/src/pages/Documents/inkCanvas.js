@@ -394,11 +394,41 @@ export function mountInkEditor(root, opts) {
     if (onPage) onPage(n);
     load();
   }
+  // Filmstrip images: each one is rendered on demand by rm-pages (~1-2 s), so asking for all of a
+  // 50-page notebook at once left the strip blank for ~10 s. Load only thumbnails in or near view,
+  // at most 4 at a time.
+  const thumbs = (() => {
+    let queue = [], inflight = 0, io = null;
+    const pump = () => {
+      while (inflight < 4 && queue.length) {
+        const img = queue.shift();
+        if (!img.isConnected || img.src) continue;
+        inflight++;
+        const done = () => { inflight--; pump(); };
+        img.addEventListener("load", done, { once: true });
+        img.addEventListener("error", done, { once: true });
+        img.src = img.dataset.src;
+      }
+    };
+    return {
+      reset() { if (io) io.disconnect(); queue = []; io = null; },
+      watch(img) {
+        if (!io) {
+          io = new IntersectionObserver((es) => {
+            for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); queue.push(e.target); }
+            pump();
+          }, { root: $("strip"), rootMargin: "200px 0px" });
+        }
+        io.observe(img);
+      },
+    };
+  })();
   function strip() {
     if (mode !== "mac" || !view || !thumb) return;
     const s = $("strip");
     if (+s.dataset.count !== view.page_count) {
       s.dataset.count = view.page_count; s.textContent = "";
+      thumbs.reset();
       clearSel();
       const pages = canPages();
       const slot = (k, where) => {  // a blue + between two thumbnails: a blank page there
@@ -415,8 +445,9 @@ export function mountInkEditor(root, opts) {
           clearSel(); go(k);
         };
         if (pages) a.oncontextmenu = (e) => { e.preventDefault(); thumbMenu(k, e.clientX, e.clientY); };
-        const img = document.createElement("img"); img.loading = "lazy"; img.alt = "";
-        img.src = thumb(k, 200) + (pagesRev ? "?v=" + pagesRev : "");
+        const img = document.createElement("img"); img.alt = "";
+        img.dataset.src = thumb(k, 200) + (pagesRev ? "?v=" + pagesRev : "");
+        thumbs.watch(img);
         const sp = document.createElement("span"); sp.textContent = k;
         a.append(img, sp); s.append(a);
       }
@@ -505,6 +536,7 @@ export function mountInkEditor(root, opts) {
     closed = true;
     saver.cancel();
     clearTimeout(toastTimer);
+    thumbs.reset();
     for (const f of off) f();
     root.classList.remove("ink-ed", "mac", "ipad", "phone");
     root.innerHTML = "";
