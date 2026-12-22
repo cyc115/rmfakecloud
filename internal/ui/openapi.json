@@ -8104,6 +8104,633 @@
           }
         }
       }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}": {
+      "get": {
+        "operationId": "inkEditGetPage",
+        "summary": "A page as drawable strokes (viewer edit mode)",
+        "description": "Every stroke of page n as the rmc renderer draws it (segments with colour, width, opacity), the page's .rm hash (base_hash for a save), whether rm Edit may write this document (Notebooks / inbox, Notebooks / Work, notebooks named 'AI ...'), Mike's pen on the page and when the tablet last wrote it. Read-only, ~50 ms. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "doc_id": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5",
+                  "n": 41,
+                  "page_count": 41,
+                  "hash": "9f2c000000000000000000000000000000000000000000000000000000000000",
+                  "editable": true,
+                  "pdf_page": null,
+                  "pen": {
+                    "c": "rgb(0,0,0)",
+                    "w": 3.6,
+                    "o": 1
+                  },
+                  "strokes": [
+                    {
+                      "id": "1:212",
+                      "by": "tablet",
+                      "box": [
+                        -500,
+                        600,
+                        120,
+                        30
+                      ],
+                      "seg": [
+                        {
+                          "c": "rgb(0,0,0)",
+                          "w": 3.4,
+                          "o": 1,
+                          "p": [
+                            -500,
+                            610,
+                            -480,
+                            620
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "inkEditSavePage",
+        "summary": "Save edits to a page (viewer edit mode)",
+        "description": "WRITES the reMarkable page (the tablet syncs it): adds pen strokes in Mike's pen with their pressure, erases whole strokes by id, writes typed text as hand-font ink. Only while the page is still at base_hash (else 409) and only in editable documents (else 403). The viewer autosaves about a second after the pen lifts. No LLM call. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "base_hash"
+                ],
+                "properties": {
+                  "base_hash": {
+                    "type": "string"
+                  },
+                  "add": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "p": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "description": "x, y, pressure (0..1) triples in page units"
+                        }
+                      }
+                    }
+                  },
+                  "erase": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "texts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "s": {
+                          "type": "string"
+                        },
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "base_hash": "9f2c000000000000000000000000000000000000000000000000000000000000",
+                "add": [
+                  {
+                    "p": [
+                      0,
+                      100,
+                      0.5,
+                      10,
+                      110,
+                      0.7
+                    ]
+                  }
+                ],
+                "erase": [
+                  "1:212"
+                ],
+                "texts": [
+                  {
+                    "s": "book flights",
+                    "x": -560,
+                    "y": 700
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "hash": "ab12000000000000000000000000000000000000000000000000000000000000",
+                  "edit_id": 7,
+                  "added": 1,
+                  "erased": 1,
+                  "texts": 1
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm Edit writes only to Notebooks / inbox and Notebooks / Work"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed since it was read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed since you opened it; reload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}/undo": {
+      "post": {
+        "operationId": "inkEditUndoSave",
+        "summary": "Undo an earlier save (viewer edit mode)",
+        "description": "WRITES the reMarkable page: puts back the exact bytes save edit_id replaced, only while the page is still what that save wrote (else 409). No LLM call. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "edit_id"
+                ],
+                "properties": {
+                  "edit_id": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "example": {
+                "edit_id": 7
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "hash": "ab12000000000000000000000000000000000000000000000000000000000000",
+                  "edit_id": 8,
+                  "undone": 7
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed after that save",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed after that save; it can no longer be undone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/thumbs/{n}": {
+      "get": {
+        "operationId": "inkEditThumb",
+        "summary": "A small page image (editor filmstrip)",
+        "description": "PNG of page n, 200 px wide, as the server has the page now (rm-pages' reader image). Read-only; cached by rm-pages. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page image",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "(PNG bytes)"
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

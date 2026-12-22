@@ -1,0 +1,79 @@
+/* rm Edit, the viewer's edit mode (inkCanvas.js). One page, three layouts (mockup approved
+   2026-12-22): mac = title bar + toolbar, filmstrip, status bar; ipad = full-screen page with a
+   floating toolbar pill; phone = title bar, tools in a bottom dock. Everything saves by itself. */
+.ink-ed { --bg: #f4f4f5; --fg: #111; --muted: #666; --line: #e2e2e2; --chip: #fff; --accent: #0f172a;
+          --warn-bg: #fff7ed; --warn: #c2410c; --sel: #2563eb; --bar: #fbfbfb; --ok: #15803d; }
+@media (prefers-color-scheme: dark) {
+  .ink-ed { --bg: #18181b; --fg: #eee; --muted: #999; --line: #2f2f33; --chip: #27272a; --accent: #e4e4e7;
+            --warn-bg: #2a1d12; --warn: #fb923c; --sel: #3b82f6; --bar: #1f1f22; --ok: #4ade80; }
+}
+.ink-ed { position: fixed; inset: 0; z-index: 1060; display: grid; grid-template-rows: auto auto 1fr auto;
+          background: var(--bg); color: var(--fg); overscroll-behavior: none; overflow: hidden;
+          font: 14px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
+.ink-ed * { box-sizing: border-box; }
+.ink-ed header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--bar);
+                 border-bottom: 1px solid var(--line); padding-top: max(8px, env(safe-area-inset-top)); min-width: 0; }
+.ink-ed .ie-title { flex: 1 1 auto; min-width: 0; }
+.ink-ed .ie-title b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ink-ed .ie-title small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ink-ed .ie-group { display: flex; align-items: center; gap: 4px; }
+.ink-ed .ie-sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; }
+.ink-ed button { font: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
+                 min-width: 36px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
+                 background: var(--chip); color: var(--fg); cursor: pointer; touch-action: manipulation; }
+/* App.scss greys every disabled control with !important */
+.ink-ed button:disabled { opacity: .4 !important; cursor: default; background-color: var(--chip) !important; color: var(--fg) !important; border-color: var(--line); }
+.ink-ed button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.ink-ed [data-r="done"] { font-weight: 600; }
+.ink-ed .ie-lbl { display: none; }
+.ink-ed [data-r="penDot"] { width: 14px; height: 14px; border-radius: 50%; background: #111; border: 1px solid rgba(127,127,127,.4); margin: 0 4px; flex: none; }
+.ink-ed [data-r="pageNo"] { color: var(--muted); font-size: 12px; min-width: 40px; text-align: center; }
+.ink-ed [data-r="saved"] { font-size: 12px; color: var(--muted); white-space: nowrap; padding: 0 4px; min-width: 52px; text-align: center; }
+.ink-ed [data-r="saved"].ok { color: var(--ok); }
+.ink-ed [data-r="saved"].err { color: var(--warn); font-weight: 600; }
+.ink-ed [data-r="banner"] { display: none; padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn); }
+.ink-ed [data-r="banner"].show { display: block; }
+.ink-ed .ie-body { display: flex; min-height: 0; }
+.ink-ed [data-r="strip"] { display: none; width: 92px; flex: none; overflow-y: auto; padding: 10px 12px; gap: 10px; flex-direction: column;
+                           border-right: 1px solid var(--line); background: var(--bg); }
+.ink-ed [data-r="strip"] a { display: block; position: relative; flex: none; height: 96px; background: #fff; border: 1px solid var(--line); border-radius: 3px; }
+.ink-ed [data-r="strip"] a img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ink-ed [data-r="strip"] a span { position: absolute; right: 4px; bottom: 1px; font-size: 10px; color: #999; }
+.ink-ed [data-r="strip"] a.cur { outline: 2px solid var(--sel); }
+.ink-ed [data-r="wrap"] { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 18px; touch-action: none; }
+.ink-ed [data-r="page"] { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); border-radius: 2px; }
+/* App.scss sizes every canvas (width/height auto !important, max-height) for react-pdf; not these */
+.ink-ed [data-r="page"] canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important;
+                                 max-width: none; max-height: none; margin: 0; touch-action: none; }
+.ink-ed [data-r="textBox"] { position: absolute; display: none; z-index: 2; min-width: 220px; resize: none; border-radius: 6px;
+                             font: 22px/1.3 "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive; color: #1d4ed8;
+                             border: 1.5px dashed var(--sel); outline: none; background: rgba(239,246,255,.95); padding: 2px 8px;
+                             -webkit-user-select: text; user-select: text; }
+.ink-ed [data-r="status"] { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px;
+                            padding: 4px 12px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); min-height: 26px; }
+.ink-ed [data-r="toast"] { display: none; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom));
+                           background: rgba(17,17,17,.85); color: #fff; font-size: 12px; padding: 6px 12px; border-radius: 12px; white-space: nowrap;
+                           pointer-events: none; z-index: 5; transition: opacity .6s; }
+.ink-ed [data-r="check"], .ink-ed [data-r="back"], .ink-ed [data-r="fwd"] { display: none; }
+
+/* mac: labels on the tools, filmstrip */
+.ink-ed.mac .ie-lbl { display: inline; }
+.ink-ed.mac [data-r="strip"] { display: flex; }
+
+/* ipad: the header becomes a floating pill over a full-screen page */
+.ink-ed.ipad { grid-template-rows: 1fr; }
+.ink-ed.ipad header { position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); top: max(12px, env(safe-area-inset-top));
+                      border: 1px solid var(--line); border-radius: 14px; padding: 5px 6px; box-shadow: 0 6px 20px rgba(0,0,0,.14); background: var(--chip); }
+.ink-ed.ipad .ie-title, .ink-ed.ipad [data-r="status"] { display: none; }
+.ink-ed.ipad [data-r="wrap"] { padding: 64px 0 0; }
+.ink-ed.ipad [data-r="page"] { box-shadow: none; border-radius: 0; }
+.ink-ed.ipad [data-r="banner"] { position: fixed; top: 0; left: 0; right: 0; z-index: 3; text-align: center; }
+.ink-ed.ipad [data-r="toast"] { display: block; }
+
+/* phone: page arrows in the title bar, tools in a bottom dock */
+.ink-ed.phone [data-r="back"], .ink-ed.phone [data-r="fwd"], .ink-ed.phone [data-r="check"] { display: inline-flex; }
+.ink-ed.phone [data-r="nav"], .ink-ed.phone [data-r="status"], .ink-ed.phone .ie-navsep { display: none; }
+.ink-ed.phone [data-r="wrap"] { padding: 10px; }
+.ink-ed.phone [data-r="tools"] { grid-row: 4; justify-content: space-between; margin: 8px 10px calc(10px + env(safe-area-inset-bottom));
+                                 background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.ink-ed.phone [data-r="tools"] .ie-sep, .ink-ed.phone [data-r="penDot"] { display: none; }

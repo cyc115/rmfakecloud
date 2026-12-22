@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Dropdown } from "react-bootstrap";
 import { Document, Page } from "react-pdf";
-import { FaChevronLeft, FaChevronRight, FaEllipsis } from "react-icons/fa6";
+import { FaChevronLeft, FaChevronRight, FaEllipsis, FaPen } from "react-icons/fa6";
 import TagRow from "./TagRow";
 import PageScrubber from "./PageScrubber";
 import Filmstrip from "./Filmstrip";
@@ -17,7 +17,7 @@ const roundBtn = { width: 44, height: 44, border: 0, borderRadius: 22, backgroun
 // or hides the bars (top: back, title, page N/M, tags, more; bottom: tag
 // chips that jump to their page, previous, scrubber, next). Swipe to page.
 export default function MobileReader({ file, page, pages, loaded, goTo, documentProps, onBack,
-  docTagList, pageTags, tagged, editTags, busy, suggest, pageId, onDownloadPdf, onDownloadRmdoc }) {
+  docTagList, pageTags, tagged, editTags, busy, suggest, pageId, onDownloadPdf, onDownloadRmdoc, onWrite }) {
   const [chrome, setChrome] = useState(true);
   const [sheet, setSheet] = useState(false);
   // the page whose canvas is on screen (lags `page` while the next one draws)
@@ -83,6 +83,10 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
               {folder ? `${folder} · ` : ""}Page {page} / {pages}
             </div>
           </div>
+          {onWrite && (
+            <button type="button" aria-label="Write on this page" onClick={onWrite}
+              style={{ ...roundBtn, background: "#0d6efd" }}><FaPen /></button>
+          )}
           <button type="button" aria-label="Tags" onClick={() => setSheet(true)}
             style={{ height: 36, padding: "0 12px", border: "1px solid #6c757d", borderRadius: 18, background: "transparent", color: "#f8f9fa", fontSize: 14 }}>
             Tags{tagCount ? ` ${tagCount}` : ""}

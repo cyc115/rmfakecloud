@@ -5,12 +5,15 @@ import { pageTagsAt, taggedPages } from "./docTags";
 import { readLocalPage, writeLocalPage, resumePage } from "./viewPosition";
 import { swipeStep } from "./scrub";
 import MobileReader from "./MobileReader";
+import InkEditor from "./InkEditor";
+import { canEdit, editParam, withEditParam } from "./inkEdit";
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
 import Navbar from 'react-bootstrap/Navbar';
 import { FaChevronRight, FaChevronLeft, } from "react-icons/fa6";
 import { AiOutlineDownload } from "react-icons/ai";
+import { FaPen } from "react-icons/fa6";
 import constants from "../../common/constants";
 import useIsMobile from "../../hooks/useIsMobile";
 
@@ -186,6 +189,23 @@ export default function FileViewer({ file, onSelect }) {
     return () => resizeObserver.disconnect();
   }, [isMobile]);
 
+  // edit mode (rm Edit): ?edit=1, only on notebooks Mike may write in
+  const writable = canEdit(file);
+  const editing = writable && editParam(location.search);
+  // bumped after an edit, so the PDF is fetched again with the new ink
+  const [rev, setRev] = useState(0);
+  const setEditing = (on) => history.replace({ search: withEditParam(history.location.search, on) });
+  const onEditPage = (n) => {
+    setPage(n);
+    history.replace({ search: withPageParam(history.location.search, n) });
+  };
+  const onEditClose = (changed) => {
+    if (changed) setRev((r) => r + 1);
+    setEditing(false);
+  };
+  const editor = editing && <InkEditor file={file} page={page} onPage={onEditPage} onClose={onEditClose} />;
+  const pdfUrl = rev ? `${downloadUrl}?v=${rev}` : downloadUrl;
+
   // TODO: add loading and error handling
   const triggerDownload = (blob, filename) => {
     var url = window.URL.createObjectURL(blob)
@@ -223,12 +243,16 @@ export default function FileViewer({ file, onSelect }) {
   // phones: the full-screen reader (bars on tap, swipe, scrubber, tag chips)
   if (isMobile && file) {
     return (
+      <>
       <MobileReader file={file} page={page} pages={pages} loaded={loaded} goTo={goTo}
-        documentProps={{ file: downloadUrl, onLoadSuccess, options }}
+        documentProps={{ file: pdfUrl, onLoadSuccess, options }}
+        onWrite={writable ? () => setEditing(true) : null}
         onBack={() => onSelect(file.parent && file.parent.level >= 0 ? file.parent : { id: "root" })}
         docTagList={docTagList} pageTags={pageTags} pageId={pageId} tagged={tagged}
         editTags={editTags} busy={busy} suggest={suggest}
         onDownloadPdf={onDownloadPdf} onDownloadRmdoc={onDownloadRmdoc} />
+      {editor}
+      </>
     );
   }
 
@@ -258,6 +282,12 @@ export default function FileViewer({ file, onSelect }) {
         )}
         <div style={{ flex: 1 }}></div>
 
+        {writable && (
+          <Button size="sm" variant="primary" style={{ marginRight: 8 }} aria-label="Write on this page"
+            title="Write on this page: Pencil, mouse or finger; saves by itself" onClick={() => setEditing(true)}>
+            <FaPen /> Write
+          </Button>
+        )}
         <Dropdown align="end">
           <Dropdown.Toggle size="sm" variant="secondary">
             <AiOutlineDownload />
@@ -297,7 +327,7 @@ export default function FileViewer({ file, onSelect }) {
       {file && (
         <div ref={parent} style={{height: isMobile ? "auto" : "95%"}} data-testid="page-area"
           onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-		  <Document file={downloadUrl} onLoadSuccess={onLoadSuccess} options={options}>
+		  <Document file={pdfUrl} onLoadSuccess={onLoadSuccess} options={options}>
             {loaded && <Page pageNumber={page}
               {...(isMobile ? { width: width || undefined } : { height })}
               renderAnnotationLayer={false}
@@ -306,6 +336,7 @@ export default function FileViewer({ file, onSelect }) {
           </Document>
         </div>
       )}
+      {editor}
     </>
   );
 }
