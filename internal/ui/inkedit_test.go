@@ -17,6 +17,13 @@ func stubInkEdit(t *testing.T) (*httptest.Server, *[]seenCall) {
 	var mu sync.Mutex
 	calls := []seenCall{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// rm-pages (Python http.server) reads exactly Content-Length bytes: a chunked body is "empty" there
+		if r.Method == http.MethodPost && (r.ContentLength <= 0 || len(r.TransferEncoding) > 0) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":"body must be JSON with a Content-Length"}`))
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		calls = append(calls, seenCall{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Origin"),

@@ -168,7 +168,7 @@ async function run(name, ctxOpts, phone) {
   let saves = await waitSaves(s, 1);
   ok(saves.length === 1 && saves[0].body.add.length === 1 && saves[0].body.add[0].p.length >= 9 && saves[0].body.base_hash === "a".repeat(64),
     `${name}: stroke autosaved (${JSON.stringify(saves[0] && saves[0].body).slice(0, 80)}…)`);
-  await page.locator('[data-r="saved"]').filter({ hasText: "Saved" }).waitFor({ timeout: 5000 });
+  await page.locator('[data-r="saved"]').filter({ hasText: "Saved ✓" }).waitFor({ timeout: 5000 });
   ok(true, `${name}: shows Saved`);
   // 2. undo after the save: the undo route with that save's id
   await page.locator('[data-r="undo"]').click();

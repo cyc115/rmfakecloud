@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -56,9 +57,16 @@ func (app *ReactAppWrapper) inkEdit(suffix string) gin.HandlerFunc {
 		if suffix == ".png" {
 			target = base + "/api/reader/docs/" + docID + "/pages/" + n + ".png?w=200&user=" + url.QueryEscape(userID(c))
 		}
+		// Buffered, not streamed: a bytes.Reader gives the request a Content-Length. A streamed
+		// body goes out chunked, and rm-pages (Python http.server) reads it as empty (400).
 		var body io.Reader
 		if c.Request.Method == http.MethodPost {
-			body = http.MaxBytesReader(c.Writer, c.Request.Body, inkEditMaxBody)
+			b, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, inkEditMaxBody))
+			if err != nil {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "edit body too large or unreadable: " + err.Error()})
+				return
+			}
+			body = bytes.NewReader(b)
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), inkEditTimeout)
 		defer cancel()
