@@ -15,7 +15,7 @@ import { FaChevronRight, FaChevronLeft, } from "react-icons/fa6";
 import { AiOutlineDownload } from "react-icons/ai";
 import { FaPen } from "react-icons/fa6";
 import constants from "../../common/constants";
-import useIsMobile from "../../hooks/useIsMobile";
+import useIsMobile, { useTouchReader } from "../../hooks/useIsMobile";
 
 import apiservice from "../../services/api.service"
 import NameTag from "../../components/NameTag"
@@ -51,6 +51,8 @@ export default function FileViewer({ file, onSelect }) {
   // Desktop fits the page to the pane's height; on phones the page scrolls,
   // so fit to the width instead.
   const isMobile = useIsMobile();
+  // phones and iPads: the clean full-screen reader
+  const touchReader = useTouchReader();
   // set the page and keep the address in step (replace: paging adds no history)
   const goTo = (n) => {
     setPage(n);
@@ -240,8 +242,8 @@ export default function FileViewer({ file, onSelect }) {
     }
   },[pdfjs])
 
-  // phones: the full-screen reader (bars on tap, swipe, scrubber, tag chips)
-  if (isMobile && file) {
+  // phones and iPads: the full-screen reader (page only; a tap shows the bars)
+  if (touchReader && file) {
     return (
       <>
       <MobileReader file={file} page={page} pages={pages} loaded={loaded} goTo={goTo}
