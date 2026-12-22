@@ -2,6 +2,9 @@
 // iPad and a phone: the Write button shows only on writable notebooks, the editor draws the page,
 // a pen stroke, an eraser drag, typed text and a ☑ tap each save by themselves (no Save button),
 // undo after a save calls the undo route, Done goes back to the viewer, which fetches the PDF again.
+// Pages: the Page menu (⋯ on iPad/phone) adds a page (Undo toast removes it), removing an inked
+// page asks first and a blank one does not, Removed pages restores; on the Mac also the + between
+// thumbnails and a thumbnail's right-click menu.
 //
 // Mocked (default): serves ui/dist and answers /ui/api/* in the browser, so nothing is written
 // anywhere.  npx pnpm@9 -C ui build && node test/e2e/inkedit.mjs
@@ -67,7 +70,8 @@ const stroke = (id, x, y) => ({ id, by: "tablet", box: [x, y - 4, 300, 8],
   seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: [x, y, x + 100, y + 2, x + 200, y - 2, x + 300, y] }] });
 
 function mockApi(page, log) {
-  let hash = "a".repeat(64), editId = 0;
+  let hash = "a".repeat(64), editId = 0, seq = 0;
+  const pages = ["p1", "p2"], removed = [];
   return page.route("**/ui/api/**", async (route) => {
     const req = route.request();
     const u = new URL(req.url());
@@ -80,12 +84,40 @@ function mockApi(page, log) {
     if (p.endsWith("/tags")) return json({ tags: [], pages: [{ id: "p1", tags: [] }, { id: "p2", tags: [] }] });
     if (p.startsWith("/automation/page-tags")) return json({ tags: [] });
     if ((m = p.match(/^\/edit\/docs\/([^/]+)\/thumbs\/(\d+)$/))) return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
+    // pages: a live list the insert/remove/restore routes change, like rm-pages + rmfakecloud
+    if ((m = p.match(/^\/edit\/docs\/([^/]+)\/pages\/(\d+)\/(insert|remove)$/))) {
+      const n = +m[2], body = req.postDataJSON();
+      log.push({ path: p, body });
+      if (pages[n - 1] !== body.page_id) return json({ error: "the pages changed since you opened this one; reload" }, 409);
+      if (m[3] === "insert") {
+        const id = "new" + ++seq, at = body.where === "before" ? n - 1 : n;
+        pages.splice(at, 0, id);
+        return json({ n: at + 1, page_id: id, page_count: pages.length });
+      }
+      if (pages.length === 1) return json({ error: "cannot remove the only page" }, 409);
+      pages.splice(n - 1, 1);
+      removed.unshift({ page_id: body.page_id, was_page: n, removed_at: new Date().toISOString(), strokes: body.page_id.startsWith("new") ? 0 : 2 });
+      return json({ removed: body.page_id, n: Math.min(n, pages.length), page_count: pages.length });
+    }
+    if (/^\/edit\/docs\/[^/]+\/removed$/.test(p)) return json({ pages: removed });
+    if (/^\/edit\/docs\/[^/]+\/restore$/.test(p)) {
+      const body = req.postDataJSON();
+      log.push({ path: p, body });
+      const i = removed.findIndex((r) => r.page_id === body.page_id);
+      if (i < 0) return json({ error: "no removed page" }, 404);
+      const [r] = removed.splice(i, 1);
+      pages.splice(r.was_page - 1, 0, r.page_id);
+      return json({ restored: r.page_id, n: r.was_page, page_count: pages.length });
+    }
     if ((m = p.match(/^\/edit\/docs\/([^/]+)\/pages\/(\d+)(\/undo)?$/))) {
       const n = +m[2];
       if (req.method() === "GET") {
-        return json({ doc_id: m[1], title: "inbox", path: "Notebooks", n, page_count: 2, page_id: "p" + n, hash,
-          editable: true, pdf_page: null, tablet_changed_at: null, pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 },
-          strokes: [stroke("1:10", -500, 300), stroke("1:11", -500, 404)] });
+        if (n > pages.length) return json({ error: "page " + n + " is not in this document" }, 404);
+        const id = pages[n - 1];
+        return json({ doc_id: m[1], title: "inbox", path: "Notebooks", n, page_count: pages.length, page_id: id, hash,
+          editable: true, pages_editable: true, removed_count: removed.length, pdf_page: null, tablet_changed_at: null,
+          pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 },
+          strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404)] });
       }
       const body = req.postDataJSON();
       log.push({ path: p, body });
@@ -125,10 +157,82 @@ async function session(name, ctxOpts) {
   return { browser, page, errors, log, name };
 }
 
+const isSave = (x) => /\/pages\/\d+$/.test(x.path);
 const waitSaves = async (s, k) => {
-  for (let i = 0; i < 60 && s.log.filter((x) => !x.path.endsWith("/undo")).length < k; i++) await s.page.waitForTimeout(100);
-  return s.log.filter((x) => !x.path.endsWith("/undo"));
+  for (let i = 0; i < 60 && s.log.filter(isSave).length < k; i++) await s.page.waitForTimeout(100);
+  return s.log.filter(isSave);
 };
+// the next page-op POST (insert/remove/restore) after `from` log entries
+const waitOp = async (s, from, re) => {
+  for (let i = 0; i < 60; i++) {
+    const hit = s.log.slice(from).find((x) => re.test(x.path));
+    if (hit) return hit;
+    await s.page.waitForTimeout(100);
+  }
+  return null;
+};
+const pageNoIs = (page, t) => page.locator('[data-r="pageNo"]').filter({ hasText: t }).waitFor({ state: "attached", timeout: 5000 }).then(() => true, () => false);
+async function menu(page, act) {
+  await page.locator('[data-r="pageBtn"]').click();
+  await page.locator(`[data-r="menu"] [data-act="${act}"]`).click();
+}
+
+// 7. pages: add (+ Undo), remove with/without asking, Removed pages -> Restore
+async function pagesFlow(s, name, mac) {
+  const { page } = s;
+  ok(await page.locator('[data-r="pageBtn"]').isVisible(), `${name}: Page menu button shown`);
+  let from = s.log.length;
+  await menu(page, "add-after");
+  let op = await waitOp(s, from, /\/insert$/);
+  ok(op && op.body.page_id === "p1" && op.body.where === "after", `${name}: Add page after → insert after p1 (${JSON.stringify(op && op.body)})`);
+  ok(await pageNoIs(page, "2/3"), `${name}: jumped to the new page 2 of 3`);
+  await page.locator('[data-r="ptoast"]').filter({ hasText: "New page 2" }).waitFor({ timeout: 5000 });
+  await page.screenshot({ path: `${out}/${name}-added.png` });
+  from = s.log.length;
+  await page.locator('[data-r="ptoastUndo"]').click();
+  op = await waitOp(s, from, /\/remove$/);
+  ok(op && op.path.includes("/pages/2/remove") && op.body.page_id === "new1", `${name}: toast Undo removes the new page`);
+  ok(await page.locator('[data-r="dialog"]').isHidden(), `${name}: a blank page goes without asking`);
+  ok(await pageNoIs(page, "2/2"), `${name}: back to 2 pages`);
+  // remove page 1, which has ink: asks first
+  await page.locator('[data-r="prev"], [data-r="back"]').locator("visible=true").first().click();
+  ok(await pageNoIs(page, "1/2"), `${name}: on page 1`);
+  from = s.log.length;
+  await menu(page, "remove");
+  await page.locator('[data-r="dialog"]').filter({ hasText: "2 strokes" }).waitFor({ timeout: 5000 });
+  ok(s.log.length === from, `${name}: nothing removed before confirming`);
+  await page.screenshot({ path: `${out}/${name}-confirm.png` });
+  await page.locator('[data-r="dlgOk"]').click();
+  op = await waitOp(s, from, /\/remove$/);
+  ok(op && op.body.page_id === "p1", `${name}: Remove → remove p1`);
+  await page.locator('[data-r="ptoast"]').filter({ hasText: "Page 1 removed" }).waitFor({ timeout: 5000 });
+  ok(await pageNoIs(page, "1/1"), `${name}: one page left (old page 2) after removing`);
+  // Removed pages -> Restore puts p1 back as page 1
+  await menu(page, "removed");
+  const row = page.locator('[data-r="removed"] .ie-rm').filter({ hasText: "Was page 1" });
+  await row.waitFor({ timeout: 5000 });
+  await page.screenshot({ path: `${out}/${name}-removed.png` });
+  from = s.log.length;
+  await row.getByText("Restore").click();
+  op = await waitOp(s, from, /\/restore$/);
+  ok(op && op.body.page_id === "p1", `${name}: Restore → restore p1`);
+  ok(await pageNoIs(page, "1/2"), `${name}: page 1 is back (1 of 2)`);
+  if (!mac) return;
+  // Mac: the + between thumbnails 1 and 2, and a thumbnail's right-click menu
+  from = s.log.length;
+  const slot = page.locator('[data-r="strip"] [data-slot="2before"]');
+  await slot.hover(); await slot.click();
+  op = await waitOp(s, from, /\/insert$/);
+  ok(op && op.path.includes("/pages/2/insert") && op.body.where === "before", `${name}: + between thumbnails inserts before page 2`);
+  ok(await pageNoIs(page, "2/3"), `${name}: on the new page 2 of 3`);
+  from = s.log.length;
+  await page.locator('[data-r="strip"] a[data-n="3"]').click({ button: "right" });
+  await page.locator('[data-r="menu"] [data-act="add-before"]').click();
+  op = await waitOp(s, from, /\/insert$/);
+  ok(op && op.path.includes("/pages/3/insert") && op.body.where === "before", `${name}: thumbnail menu → Add page before 3`);
+  ok(await pageNoIs(page, "3/4"), `${name}: 4 pages, on the new page 3`);
+  ok(await page.locator('[data-r="strip"] a').count() === 4, `${name}: filmstrip rebuilt with 4 pages`);
+}
 async function canvasBox(page) { return page.locator('[data-r="live"]').boundingBox(); }
 // page units (x -702..702, y 0..1872) to screen
 const at = (box, x, y) => [box.x + (x + 702) * box.width / 1404, box.y + y * box.height / 1872];
@@ -200,6 +304,7 @@ async function run(name, ctxOpts, phone) {
     ok(saves[3] && saves[3].body.add.length === 2, `${name}: ☑ tap autosaved an X (2 strokes)`);
   }
   await page.screenshot({ path: `${out}/${name}-edited.png` });
+  await pagesFlow(s, name, !phone && !ctxOpts.hasTouch);
   // 6. Done: back to the viewer, which loads the PDF again
   const pdfAgain = page.waitForRequest((r) => /\/ui\/api\/documents\/nb-inbox\?v=1/.test(r.url()), { timeout: 8000 }).then(() => true, () => false);
   await page.locator('[data-r="done"]').click();

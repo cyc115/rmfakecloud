@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"sort"
@@ -254,4 +256,69 @@ func (app *ReactAppWrapper) appendPage(c *gin.Context) {
 	default:
 		c.JSON(http.StatusOK, gin.H{"hash": hash, "page_id": req.PageID})
 	}
+}
+
+type insertPageReq struct {
+	DocID string `json:"doc_id" binding:"required"`
+	// AfterPageID / BeforePageID the neighbours the caller saw ("" = the start /
+	// the end); 409 when they are no longer next to each other
+	AfterPageID  string `json:"after_page_id"`
+	BeforePageID string `json:"before_page_id"`
+	// PageID the new page's id (uuid), chosen by the caller so a retry is idempotent
+	PageID string `json:"page_id" binding:"required"`
+	// RM the new page's .rm file (an empty page), standard base64
+	RM []byte `json:"rm" binding:"required"`
+}
+
+// insertPage POST pages/insert: rm Edit adds a blank page between two pages
+func (app *ReactAppWrapper) insertPage(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSavePageBody)
+	var req insertPageReq
+	if err := c.ShouldBindJSON(&req); err != nil || (req.AfterPageID == "" && req.BeforePageID == "") {
+		badReq(c, "body must be {doc_id, after_page_id, before_page_id, page_id, rm: base64} with at least one neighbour")
+		return
+	}
+	err := app.organizer.InsertPage(userID(c), req.DocID, req.AfterPageID, req.BeforePageID, req.PageID, req.RM)
+	app.pageOpResult(c, err, gin.H{"page_id": req.PageID, "hash": hexSHA256(req.RM)})
+}
+
+type pageStateReq struct {
+	DocID  string `json:"doc_id" binding:"required"`
+	PageID string `json:"page_id" binding:"required"`
+}
+
+// removePage POST pages/remove / restorePage POST pages/restore: rm Edit
+// hides a page the way the tablet deletes one (its ink stays), or brings it back
+func (app *ReactAppWrapper) removePage(c *gin.Context)  { app.setPageDeleted(c, true) }
+func (app *ReactAppWrapper) restorePage(c *gin.Context) { app.setPageDeleted(c, false) }
+
+func (app *ReactAppWrapper) setPageDeleted(c *gin.Context, deleted bool) {
+	var req pageStateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		badReq(c, "body must be {doc_id, page_id}")
+		return
+	}
+	err := app.organizer.SetPageDeleted(userID(c), req.DocID, req.PageID, deleted)
+	app.pageOpResult(c, err, gin.H{"page_id": req.PageID, "removed": deleted})
+}
+
+func (app *ReactAppWrapper) pageOpResult(c *gin.Context, err error, ok gin.H) {
+	switch {
+	case errors.Is(err, autoorganize.ErrNotRM), errors.Is(err, autoorganize.ErrNotNotebook):
+		badReq(c, err.Error())
+	case errors.Is(err, autoorganize.ErrVanished), errors.Is(err, autoorganize.ErrNoSuchPage):
+		c.AbortWithStatusJSON(http.StatusNotFound, viewmodel.NewErrorResponse(err.Error()))
+	case errors.Is(err, autoorganize.ErrPageChanged), errors.Is(err, autoorganize.ErrPageExists),
+		errors.Is(err, autoorganize.ErrLastPage):
+		c.AbortWithStatusJSON(http.StatusConflict, viewmodel.NewErrorResponse(err.Error()))
+	case err != nil:
+		app.autoOrganizeError(c, err)
+	default:
+		c.JSON(http.StatusOK, ok)
+	}
+}
+
+func hexSHA256(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
 }

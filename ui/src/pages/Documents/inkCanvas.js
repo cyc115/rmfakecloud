@@ -2,6 +2,8 @@
 // Pencil / finger / mouse strokes, erasures, typed ink and task marks back to it. No Save button:
 // the page saves itself about a second after the pen lifts (inkEdit.Saver); undo after a save puts
 // back the page as it was before that save (rm-pages keeps the bytes each save replaced).
+// Pages (mockup 2026-12-22): add a blank page after/before one, remove one (the tablet's own
+// "deleted" mark, ink kept: a 10 s Undo toast, then the Removed pages panel restores it).
 //
 // Page coordinates: x -702..702, y 0..1872 (the tablet's screen units). The strokes come from
 // GET {api}/edit/docs/{doc}/pages/{n} drawn as rmc draws them; rm-pages turns the edits into ink.
@@ -28,6 +30,7 @@ const HTML = `
       </div>
     </div>
     <span data-r="saved" aria-live="polite"></span>
+    <button data-r="pageBtn" aria-haspopup="menu" title="Add or remove pages" hidden><span class="ie-lbl">Page ▾</span><span class="ie-more" aria-label="Page menu">⋯</span></button>
     <span class="ie-sep ie-navsep"></span>
     <div class="ie-group" data-r="nav">
       <button data-r="prev" title="Previous page (←)" aria-label="Previous page">‹</button>
@@ -44,7 +47,14 @@ const HTML = `
     </div></div>
   </div>
   <div data-r="status"><span data-r="msg">Loading…</span><span data-r="synced"></span></div>
-  <div data-r="toast">Pencil draws · one finger scrolls · two fingers zoom</div>`;
+  <div data-r="toast">Pencil draws · one finger scrolls · two fingers zoom</div>
+  <div data-r="ptoast" role="status"><span data-r="ptoastMsg"></span><button data-r="ptoastUndo">Undo</button></div>
+  <div data-r="scrim" hidden></div>
+  <div data-r="menu" role="menu" hidden></div>
+  <div data-r="dialog" role="dialog" aria-modal="true" hidden><b data-r="dlgTitle"></b><p data-r="dlgText"></p>
+    <div class="ie-row"><button data-r="dlgCancel">Cancel</button><button data-r="dlgOk" class="danger">Remove</button></div></div>
+  <div data-r="removed" role="dialog" aria-label="Removed pages" hidden><div class="ie-row"><b data-r="removedTitle">Removed pages</b>
+    <button data-r="removedClose">Close</button></div><div data-r="removedList"></div></div>`;
 
 // mountInkEditor(root, {docId, page, api, thumb(k, w), onPage(n), onClose(changed)}) -> {close, flush}
 // api: base URL of the edit routes ("/ui/api"); thumb: URL of a page image for the filmstrip.
@@ -69,6 +79,8 @@ export function mountInkEditor(root, opts) {
   let cur = null, closed = false, changed = false, undoing = false;
   let state = "idle";           // saved status: idle | dirty | saving | saved | error
   let lastError = "";
+  let pagesRev = 0;             // bumped by every page add/remove/restore: thumbnails moved
+  let pageBusy = false;
 
   const url = (k = n) => `${api}/edit/docs/${encodeURIComponent(docId)}/pages/${k}`;
   const setStatus = (s) => { $("msg").textContent = s; };
@@ -102,6 +114,7 @@ export function mountInkEditor(root, opts) {
     const w = root.clientWidth || window.innerWidth, coarse = window.matchMedia("(pointer: coarse)").matches;
     const m = w < 600 ? "phone" : coarse ? "ipad" : "mac";
     if (m !== mode) {
+      hideMenu();
       root.classList.remove("mac", "ipad", "phone");
       root.classList.add(m);
       mode = m;
@@ -360,8 +373,10 @@ export function mountInkEditor(root, opts) {
     const mod = ev.metaKey || ev.ctrlKey;
     if (mod && ev.key === "z") { ev.preventDefault(); undo(); }
     else if (mod && ev.key === "s") { ev.preventDefault(); saver.flush(); }
+    else if (mod && ev.shiftKey && (ev.key === "N" || ev.key === "n")) { ev.preventDefault(); if (canPages()) addPage(n, "after"); }
+    else if (mod && ev.key === "Backspace") { ev.preventDefault(); if (canPages()) removePage(n); }
     else if (mod) return;
-    else if (ev.key === "Escape") close();
+    else if (ev.key === "Escape") { if (!dismiss()) close(); }
     else if (ev.key === "p") setTool("pen");
     else if (ev.key === "e") setTool("erase");
     else if (ev.key === "t") setTool("text");
@@ -380,15 +395,29 @@ export function mountInkEditor(root, opts) {
     const s = $("strip");
     if (+s.dataset.count !== view.page_count) {
       s.dataset.count = view.page_count; s.textContent = "";
+      const pages = canPages();
+      const slot = (k, where) => {  // a blue + between two thumbnails: a blank page there
+        const b = document.createElement("button"); b.className = "ie-slot"; b.dataset.slot = k + where;
+        b.title = "Add a blank page here"; b.setAttribute("aria-label", "Add a page " + where + " page " + k);
+        b.onclick = () => addPage(k, where); s.append(b);
+      };
       for (let k = 1; k <= view.page_count; k++) {
+        if (pages && k > 1) slot(k, "before");
         const a = document.createElement("a"); a.href = "#"; a.dataset.n = k;
         a.onclick = (e) => { e.preventDefault(); go(k); };
-        const img = document.createElement("img"); img.loading = "lazy"; img.alt = ""; img.src = thumb(k, 200);
+        if (pages) a.oncontextmenu = (e) => { e.preventDefault(); thumbMenu(k, e.clientX, e.clientY); };
+        const img = document.createElement("img"); img.loading = "lazy"; img.alt = "";
+        img.src = thumb(k, 200) + (pagesRev ? "?v=" + pagesRev : "");
         const sp = document.createElement("span"); sp.textContent = k;
         a.append(img, sp); s.append(a);
       }
+      if (pages) {
+        const b = document.createElement("button"); b.className = "ie-new"; b.dataset.r = "newTile";
+        b.title = "Add a page at the end"; b.innerHTML = "<b>+</b><span>new</span>";
+        b.onclick = () => addPage(view.page_count, "after"); s.append(b);
+      }
     }
-    for (const a of s.children) a.classList.toggle("cur", +a.dataset.n === n);
+    for (const a of s.querySelectorAll("a")) a.classList.toggle("cur", +a.dataset.n === n);
     const c = s.querySelector(".cur"); if (c) c.scrollIntoView({ block: "nearest" });
   }
 
@@ -406,6 +435,7 @@ export function mountInkEditor(root, opts) {
     $("title").textContent = view.title;
     $("sub").textContent = (mode === "phone" ? (view.path.split(" / ").pop() || "") : view.path) + " · page " + n + " of " + view.page_count;
     $("pageNo").textContent = n + "/" + view.page_count;
+    $("pageBtn").hidden = !canPages();
     $("penDot").style.background = (view.pen && view.pen.c) || "#111";
     const age = view.tablet_changed_at ? (Date.now() - Date.parse(view.tablet_changed_at)) / 60000 : null;
     $("synced").textContent = age === null ? "" : "last written on the tablet " + ago(age);
@@ -465,11 +495,191 @@ export function mountInkEditor(root, opts) {
         !window.confirm("Your last strokes are not saved (" + lastError + "). Close anyway?")) return;
     closed = true;
     saver.cancel();
+    clearTimeout(toastTimer);
     for (const f of off) f();
     root.classList.remove("ink-ed", "mac", "ipad", "phone");
     root.innerHTML = "";
     if (onClose) onClose(changed);
   }
+
+  // --- pages: add, remove, restore ------------------------------------------------------------
+  // only in notebooks rm-pages says may change (inbox, Work, "AI ..."), read from the page view
+  function canPages() { return !!(view && view.editable && view.pages_editable); }
+  const docUrl = (s) => `${api}/edit/docs/${encodeURIComponent(docId)}/${s}`;
+  async function post(u, body) {
+    const r = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    return j;
+  }
+  // page k's view (its id and strokes): the one on screen, or fetched
+  async function pageInfo(k) {
+    if (k === n && view) return view;
+    const r = await fetch(url(k), { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    return j;
+  }
+  // run one page operation: save the page first, one at a time, then show page `to` of the new list
+  async function pageOp(what, fn) {
+    if (pageBusy || closed) return;
+    hideMenu();
+    if (changes() && !(await saver.flush())) { banner("This page is not saved yet. Try again once it says Saved."); return; }
+    pageBusy = true; setStatus(what + "…");
+    try {
+      const to = await fn();
+      changed = true; pagesRev++;
+      n = to; undoStack = []; state = "idle";
+      $("strip").dataset.count = "";  // rebuild the filmstrip: pages moved
+      if (onPage) onPage(n);
+      await load();
+      return true;
+    } catch (e) {
+      setStatus(what + " failed: " + e.message);
+      if (/changed|reload/i.test(e.message)) { $("strip").dataset.count = ""; await load(); }
+      return false;
+    } finally { pageBusy = false; }
+  }
+  function addPage(k, where) {
+    let made = null;
+    return pageOp("Adding a page", async () => {
+      const info = await pageInfo(k);
+      made = await post(url(k) + "/insert", { page_id: info.page_id, where });
+      return made.n;
+    }).then((ok) => {
+      if (ok && made) pageToast("New page " + made.n, () => pageOp("Undoing", async () => {
+        const j = await post(url(made.n) + "/remove", { page_id: made.page_id });
+        return j.n;
+      }));
+    });
+  }
+  async function removePage(k) {
+    if (pageBusy) return;
+    hideMenu();
+    let info;
+    try { info = await pageInfo(k); } catch (e) { setStatus("Remove failed: " + e.message); return; }
+    if (info.page_count <= 1) { setStatus("A notebook keeps at least one page."); return; }
+    const ink = (info.strokes || []).length;
+    if (ink && !(await ask("Remove page " + k + "?", "It has " + ink + " stroke" + (ink > 1 ? "s" : "") +
+        ". It disappears from the tablet after the next sync; you can restore it from Removed pages."))) return;
+    let gone = null;
+    const ok = await pageOp("Removing page " + k, async () => {
+      gone = await post(url(k) + "/remove", { page_id: info.page_id });
+      return gone.n;
+    });
+    if (ok && gone) pageToast("Page " + k + " removed", () => restore(gone.removed));
+  }
+  function restore(pageId) {
+    return pageOp("Restoring", async () => (await post(docUrl("restore"), { page_id: pageId })).n);
+  }
+
+  // the menu: under the Page button (mac, iPad), a bottom sheet (phone), or at the pointer (thumbnail)
+  function openMenu(items, at) {
+    const m = $("menu");
+    m.textContent = "";
+    for (const it of items) {
+      if (it === "-") { const hr = document.createElement("hr"); m.append(hr); continue; }
+      const b = document.createElement("button"); b.setAttribute("role", "menuitem"); b.dataset.act = it.act;
+      if (it.danger) b.className = "danger";
+      b.innerHTML = `<i>${it.icon}</i><span><span></span><small></small></span><kbd></kbd>`;
+      b.querySelector("span span").textContent = it.label;
+      b.querySelector("small").textContent = (mode === "phone" && it.sub) || "";
+      b.querySelector("kbd").textContent = (mode === "mac" && it.kbd) || "";
+      b.onclick = () => { hideMenu(); it.fn(); };
+      m.append(b);
+    }
+    m.classList.toggle("sheet", mode === "phone" && !at);
+    m.hidden = false; $("scrim").hidden = false;
+    $("scrim").classList.toggle("dim", mode === "phone" && !at);
+    if (mode === "phone" && !at) { m.style.left = m.style.top = m.style.right = ""; return; }
+    let x, y;
+    if (at) [x, y] = at;
+    else { const r = $("pageBtn").getBoundingClientRect(); x = r.right - m.offsetWidth; y = r.bottom + 6; }
+    m.style.left = Math.max(8, Math.min(x, window.innerWidth - m.offsetWidth - 8)) + "px";
+    m.style.top = Math.max(8, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + "px";
+  }
+  function hideMenu() { const m = root.querySelector('[data-r="menu"]'); if (m) m.hidden = true; const sc = root.querySelector('[data-r="scrim"]'); if (sc && $("dialog").hidden && $("removed").hidden) sc.hidden = true; }
+  function pageMenu() {
+    const last = view.page_count, k = n, mac = mode === "mac";
+    openMenu([
+      { act: "add-after", icon: "+", label: mac ? "Add page after " + k : "Add page after this one", kbd: "⌘⇧N", fn: () => addPage(k, "after") },
+      { act: "add-end", icon: "⤓", label: "Add page at the end", fn: () => addPage(last, "after") },
+      "-",
+      { act: "remove", icon: "🗑", danger: true, label: mac ? "Remove page " + k + "…" : "Remove this page", kbd: "⌘⌫",
+        sub: "Hidden on the tablet, kept here", fn: () => removePage(k) },
+      "-",
+      { act: "removed", icon: "↺", label: "Removed pages" + (view.removed_count ? " (" + view.removed_count + ")" : ""), fn: showRemoved },
+    ]);
+  }
+  function thumbMenu(k, x, y) {
+    openMenu([
+      { act: "add-after", icon: "+", label: "Add page after", fn: () => addPage(k, "after") },
+      { act: "add-before", icon: "+", label: "Add page before", fn: () => addPage(k, "before") },
+      "-",
+      { act: "remove", icon: "🗑", danger: true, label: "Remove page", fn: () => removePage(k) },
+    ], [x, y]);
+  }
+  $("pageBtn").onclick = () => { if ($("menu").hidden) pageMenu(); else hideMenu(); };
+  $("scrim").onclick = () => dismiss();
+  // Escape / a tap outside: the top-most overlay goes; false when none was open
+  function dismiss() {
+    if (!$("dialog").hidden) { $("dlgCancel").click(); return true; }
+    if (!$("menu").hidden) { hideMenu(); return true; }
+    if (!$("removed").hidden) { $("removed").hidden = true; hideMenu(); return true; }
+    return false;
+  }
+
+  // a confirm box of our own (no window.confirm: it blocks the page and can't be styled)
+  function ask(title, text) {
+    return new Promise((resolve) => {
+      $("dlgTitle").textContent = title; $("dlgText").textContent = text;
+      $("dialog").hidden = false; $("scrim").hidden = false; $("scrim").classList.add("dim");
+      const done = (v) => { $("dialog").hidden = true; hideMenu(); resolve(v); };
+      $("dlgCancel").onclick = () => done(false);
+      $("dlgOk").onclick = () => done(true);
+      $("dlgOk").focus();
+    });
+  }
+
+  // "Page 140 removed · Undo", for 10 s
+  let toastTimer = 0;
+  function pageToast(msg, undoFn) {
+    const t = $("ptoast");
+    $("toast").style.opacity = "0";  // the first-open hint makes way
+    $("ptoastMsg").textContent = msg;
+    $("ptoastUndo").onclick = () => { t.classList.remove("show"); clearTimeout(toastTimer); undoFn(); };
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 10000);
+  }
+
+  async function showRemoved() {
+    const box = $("removed"), list = $("removedList");
+    $("removedTitle").textContent = "Removed pages · " + (view ? view.title : "");
+    list.textContent = "Loading…";
+    box.hidden = false; $("scrim").hidden = false; $("scrim").classList.add("dim");
+    let j;
+    try {
+      const r = await fetch(docUrl("removed"), { cache: "no-store" });
+      j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    } catch (e) { list.textContent = "Could not list them: " + e.message; return; }
+    list.textContent = "";
+    if (!j.pages.length) { list.textContent = "No removed pages."; return; }
+    for (const p of j.pages) {
+      const row = document.createElement("div"); row.className = "ie-rm"; row.dataset.page = p.page_id;
+      const when = p.removed_at ? new Date(p.removed_at) : null;
+      const day = !when ? "" : when.toDateString() === new Date().toDateString()
+        ? "today " + when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+        : when.toLocaleDateString([], { month: "short", day: "numeric" });
+      row.innerHTML = '<i class="ie-sheet"></i><span><b></b><small></small></span><button>Restore</button>';
+      row.querySelector("b").textContent = "Was page " + p.was_page;
+      row.querySelector("small").textContent = (day ? "removed " + day + " · " : "") + (p.strokes ? p.strokes + " stroke" + (p.strokes > 1 ? "s" : "") : "blank");
+      row.querySelector("button").onclick = async () => { box.hidden = true; hideMenu(); await restore(p.page_id); };
+      list.append(row);
+    }
+  }
+  $("removedClose").onclick = () => { $("removed").hidden = true; hideMenu(); };
 
   listen(window, "resize", () => { layout(); strip(); });
   // leaving the page: send what is not saved yet (keepalive survives the unload)
