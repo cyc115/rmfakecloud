@@ -33,7 +33,15 @@ func (app *ReactAppWrapper) registerInkEditRoutes(g *gin.RouterGroup) {
 	g.POST("edit/docs/:docid/pages/:n", app.inkEdit(""))
 	g.POST("edit/docs/:docid/pages/:n/undo", app.inkEdit("/undo"))
 	g.GET("edit/docs/:docid/thumbs/:n", app.inkEdit(".png"))
+	// pages: insert a blank page after/before page n, remove page n, list and restore removed pages
+	g.POST("edit/docs/:docid/pages/:n/insert", app.inkEdit("/insert"))
+	g.POST("edit/docs/:docid/pages/:n/remove", app.inkEdit("/remove"))
+	g.GET("edit/docs/:docid/removed", app.inkEdit(docLevel+"/removed"))
+	g.POST("edit/docs/:docid/restore", app.inkEdit(docLevel+"/restore"))
 }
+
+// docLevel marks a suffix that follows the document, not a page
+const docLevel = "doc:"
 
 // inkEdit forwards GET/POST edit/docs/:docid/pages/:n[suffix] to rm-pages
 // /api/edit/docs/:docid/pages/:n[suffix]?user=<signed-in user>; suffix ".png" (the
@@ -49,11 +57,15 @@ func (app *ReactAppWrapper) inkEdit(suffix string) gin.HandlerFunc {
 			return
 		}
 		docID, n := c.Param("docid"), c.Param("n")
-		if !inkEditIDRe.MatchString(docID) || !inkEditPageRe.MatchString(n) {
+		doc := strings.HasPrefix(suffix, docLevel)
+		if !inkEditIDRe.MatchString(docID) || (!doc && !inkEditPageRe.MatchString(n)) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "bad document id or page number"})
 			return
 		}
 		target := base + "/api/edit/docs/" + docID + "/pages/" + n + suffix + "?user=" + url.QueryEscape(userID(c))
+		if doc {
+			target = base + "/api/edit/docs/" + docID + strings.TrimPrefix(suffix, docLevel) + "?user=" + url.QueryEscape(userID(c))
+		}
 		if suffix == ".png" {
 			target = base + "/api/reader/docs/" + docID + "/pages/" + n + ".png?w=200&user=" + url.QueryEscape(userID(c))
 		}

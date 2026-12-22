@@ -76,12 +76,27 @@ func TestInkEditForwardsAsTheSignedInUser(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "PNG" || w.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("thumb: %d %q %q", w.Code, w.Body.String(), w.Header().Get("Content-Type"))
 	}
+	for _, c := range []struct{ method, path string }{{"POST", "/ui/api/edit/docs/nb-1/pages/3/insert"},
+		{"POST", "/ui/api/edit/docs/nb-1/pages/3/remove"}, {"GET", "/ui/api/edit/docs/nb-1/removed"},
+		{"POST", "/ui/api/edit/docs/nb-1/restore"}} {
+		var b any
+		if c.method == "POST" {
+			b = map[string]any{"page_id": "p"}
+		}
+		if code, _ := a.do(c.method, c.path, tok, b); code != http.StatusOK {
+			t.Fatalf("%s %s: %d", c.method, c.path, code)
+		}
+	}
 	want := []seenCall{
 		{method: "GET", path: "/api/edit/docs/nb-1/pages/3", query: "user=mike"},
 		{method: "POST", path: "/api/edit/docs/nb-1/pages/3", query: "user=mike", body: `{"base_hash":"h"}`},
 		{method: "POST", path: "/api/edit/docs/nb-1/pages/3/undo", query: "user=mike", body: `{"edit_id":7}`},
 		{method: "POST", path: "/api/edit/docs/ro/pages/1", query: "user=mike", body: `{"base_hash":"h"}`},
 		{method: "GET", path: "/api/reader/docs/nb-1/pages/2.png", query: "w=200&user=mike"},
+		{method: "POST", path: "/api/edit/docs/nb-1/pages/3/insert", query: "user=mike", body: `{"page_id":"p"}`},
+		{method: "POST", path: "/api/edit/docs/nb-1/pages/3/remove", query: "user=mike", body: `{"page_id":"p"}`},
+		{method: "GET", path: "/api/edit/docs/nb-1/removed", query: "user=mike"},
+		{method: "POST", path: "/api/edit/docs/nb-1/restore", query: "user=mike", body: `{"page_id":"p"}`},
 	}
 	if len(*calls) != len(want) {
 		t.Fatalf("calls: %+v", *calls)

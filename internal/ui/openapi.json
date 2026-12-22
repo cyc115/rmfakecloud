@@ -8731,6 +8731,968 @@
           }
         }
       }
+    },
+    "/ui/api/automation/pages/insert": {
+      "post": {
+        "tags": [
+          "write"
+        ],
+        "operationId": "insertPage",
+        "summary": "Insert a blank page between two pages",
+        "description": "WRITES a notebook: adds page page_id (with the given .rm, an empty page) between the live pages after_page_id and before_page_id (\"\" = the start / the end; at least one is required), only while those two are still neighbours (else 409). The new page takes a neighbour's template; its idx sits between theirs. Bumps the document version and tells the tablet to sync. A retry with the same page_id and bytes is a no-op. Used by rm Edit (the web viewer's Write mode) through rm-pages.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "doc_id",
+                  "page_id",
+                  "rm"
+                ],
+                "properties": {
+                  "doc_id": {
+                    "type": "string"
+                  },
+                  "after_page_id": {
+                    "type": "string"
+                  },
+                  "before_page_id": {
+                    "type": "string"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  },
+                  "rm": {
+                    "type": "string",
+                    "contentEncoding": "base64"
+                  }
+                }
+              },
+              "example": {
+                "doc_id": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5",
+                "after_page_id": "1c2a0000-0000-4000-8000-000000000001",
+                "before_page_id": "1c2a0000-0000-4000-8000-000000000002",
+                "page_id": "5e0d0000-0000-4000-8000-000000000003",
+                "rm": "cmVNYXJrYWJsZSAubGluZXMgZmlsZSwgdmVyc2lvbj02"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Inserted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "page_id": {
+                      "type": "string"
+                    },
+                    "hash": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "page_id": "5e0d0000-0000-4000-8000-000000000003",
+                  "hash": "ab12000000000000000000000000000000000000000000000000000000000000"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad body or not a v6 .rm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "not a reMarkable v6 .rm file"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "document vanished"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The neighbours changed, or the page id is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "page changed since it was read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/automation/pages/remove": {
+      "post": {
+        "tags": [
+          "write"
+        ],
+        "operationId": "removePage",
+        "summary": "Remove a page (restorable)",
+        "description": "WRITES a notebook: marks the page deleted the way the tablet does (cPages deleted flag, with a timestamp above every other); its .rm stays on the server, so pages/restore brings it back in the same place. The only live page cannot be removed (409). Bumps the document version and tells the tablet to sync. Used by rm Edit through rm-pages.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "doc_id",
+                  "page_id"
+                ],
+                "properties": {
+                  "doc_id": {
+                    "type": "string"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "doc_id": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5",
+                "page_id": "1c2a0000-0000-4000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "page_id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "page_id": "1c2a0000-0000-4000-8000-000000000001",
+                  "removed": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "body must be {doc_id, page_id}"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document, or the page is not live (remove) / not removed (restore)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "no such page"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The only live page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "cannot remove the last page"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/automation/pages/restore": {
+      "post": {
+        "tags": [
+          "write"
+        ],
+        "operationId": "restorePage",
+        "summary": "Restore a removed page",
+        "description": "WRITES a notebook: clears the page's deleted flag, so it is back in its old place with its ink. Tells the tablet to sync. Used by rm Edit through rm-pages.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "doc_id",
+                  "page_id"
+                ],
+                "properties": {
+                  "doc_id": {
+                    "type": "string"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "doc_id": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5",
+                "page_id": "1c2a0000-0000-4000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "page_id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "page_id": "1c2a0000-0000-4000-8000-000000000001",
+                  "removed": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "body must be {doc_id, page_id}"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document, or the page is not live (remove) / not removed (restore)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "no such page"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}/insert": {
+      "post": {
+        "operationId": "inkEditInsertPage",
+        "summary": "Add a blank page after or before page n (Write mode)",
+        "description": "WRITES the notebook: a new empty page right after (where=after) or before page n, same template as page n; 409 when page n is no longer page_id or the pages around it changed. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "page_id",
+                  "where"
+                ],
+                "properties": {
+                  "page_id": {
+                    "type": "string",
+                    "description": "page n's id, as GET returned it"
+                  },
+                  "where": {
+                    "type": "string",
+                    "enum": [
+                      "after",
+                      "before"
+                    ]
+                  }
+                },
+                "example": {
+                  "page_id": "1c2a0000-0000-4000-8000-000000000001",
+                  "where": "after"
+                }
+              },
+              "example": {
+                "page_id": "1c2a0000-0000-4000-8000-000000000001",
+                "where": "after"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "n": 42,
+                  "page_id": "5e0d0000-0000-4000-8000-000000000003",
+                  "page_count": 143
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm Edit writes only to Notebooks / inbox and Notebooks / Work"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed since it was read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed since you opened it; reload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}/remove": {
+      "post": {
+        "operationId": "inkEditRemovePage",
+        "summary": "Remove page n (Write mode, restorable)",
+        "description": "WRITES the notebook: hides page n the way the tablet deletes a page; its ink stays and it can be restored. 409 when page n is no longer page_id, or it is the only page. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "page_id"
+                ],
+                "properties": {
+                  "page_id": {
+                    "type": "string"
+                  }
+                },
+                "example": {
+                  "page_id": "1c2a0000-0000-4000-8000-000000000001"
+                }
+              },
+              "example": {
+                "page_id": "1c2a0000-0000-4000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "removed": "1c2a0000-0000-4000-8000-000000000001",
+                  "page_count": 141
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm Edit writes only to Notebooks / inbox and Notebooks / Work"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed since it was read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed since you opened it; reload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/removed": {
+      "get": {
+        "operationId": "inkEditRemovedPages",
+        "summary": "Removed pages of a notebook (Write mode)",
+        "description": "Read-only: the notebook's removed pages, newest removal first: page id, where it was (the page number it would get back), when it was removed, how many strokes it has. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "pages": [
+                    {
+                      "page_id": "1c2a0000-0000-4000-8000-000000000001",
+                      "was_page": 140,
+                      "removed_at": "2026-12-22T13:41:00Z",
+                      "strokes": 12
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm Edit writes only to Notebooks / inbox and Notebooks / Work"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed since it was read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed since you opened it; reload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/restore": {
+      "post": {
+        "operationId": "inkEditRestorePage",
+        "summary": "Restore a removed page (Write mode)",
+        "description": "WRITES the notebook: the removed page comes back in its old place with its ink. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "page_id"
+                ],
+                "properties": {
+                  "page_id": {
+                    "type": "string"
+                  }
+                },
+                "example": {
+                  "page_id": "1c2a0000-0000-4000-8000-000000000001"
+                }
+              },
+              "example": {
+                "page_id": "1c2a0000-0000-4000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "restored": "1c2a0000-0000-4000-8000-000000000001",
+                  "n": 140,
+                  "page_count": 142
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm Edit writes only to Notebooks / inbox and Notebooks / Work"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed since it was read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed since you opened it; reload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
