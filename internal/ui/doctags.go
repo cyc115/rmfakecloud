@@ -147,6 +147,7 @@ func (app *ReactAppWrapper) registerDocumentRoutes(g *gin.RouterGroup) {
 	g.POST("documents/:docid/tags", app.editDocumentTags)
 	g.GET("documents/:docid/position", app.getViewPosition)
 	g.PUT("documents/:docid/position", app.putViewPosition)
+	app.registerInkEditRoutes(g)
 }
 
 type editTagsReq struct {
