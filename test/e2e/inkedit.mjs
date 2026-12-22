@@ -152,7 +152,10 @@ async function session(name, ctxOpts) {
   page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
   page.on("response", (r) => { if (r.status() >= 400 && !r.url().includes("/glitchtip")) errors.push(`HTTP ${r.status()} ${r.url()}`); });
   const log = [];
-  if (live) await page.route("**/*", (r) => (r.request().method() === "GET" || r.request().method() === "HEAD" ? r.continue() : r.abort()));
+  // live: nothing is written; a write (e.g. the viewer's reading position) gets a fake 200, not an
+  // abort, which Chromium would log as a console error
+  if (live) await page.route("**/*", (r) => (r.request().method() === "GET" || r.request().method() === "HEAD" ? r.continue()
+    : r.fulfill({ status: 200, contentType: "application/json", body: "{}" })));
   else await mockApi(page, log);
   return { browser, page, errors, log, name };
 }
@@ -195,6 +198,18 @@ async function audit(s, label, scope = ".ink-ed") {
     const box = await b.boundingBox();
     if (!box) continue;
     const name = (await b.getAttribute("data-r")) || (await b.getAttribute("data-act")) || (await b.getAttribute("data-slot")) || (await b.innerText()).trim().slice(0, 20);
+    // scrolled out of its own list (a long filmstrip) is fine; outside the window is not
+    const clipped = await b.evaluate((el) => {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const st = getComputedStyle(p);
+        if (/(auto|scroll)/.test(st.overflowY + st.overflowX)) {
+          const r = el.getBoundingClientRect(), q = p.getBoundingClientRect();
+          return r.bottom < q.top || r.top > q.bottom || r.right < q.left || r.left > q.right;
+        }
+      }
+      return false;
+    });
+    if (clipped) continue;
     if (box.x < -1 || box.y < -1 || box.x + box.width > geo.w + 1 || box.y + box.height > geo.h + 1) { bad.push(`${name} off screen`); continue; }
     if (await b.getAttribute("data-slot")) continue;  // the + between thumbnails is drawn only on hover (::after)
     for (const state of ["rest", "hover"]) {
@@ -361,6 +376,25 @@ async function run(name, ctxOpts, phone) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   ok(wide <= 1, `${name}: no sideways scroll (${wide}px)`);
   await page.screenshot({ path: `${out}/${name}-open.png` });
+  // filmstrip (Mac): the thumbnails in view show a picture within a few seconds, and far-away
+  // ones are not all fetched at once
+  if (!phone && !ctxOpts.hasTouch) {
+    const t0 = Date.now();
+    let shown = 0;
+    for (; Date.now() - t0 < 6000; await page.waitForTimeout(200)) {
+      shown = await page.evaluate(() => {
+        const st = document.querySelector('[data-r="strip"]').getBoundingClientRect();
+        return [...document.querySelectorAll('[data-r="strip"] a img')].filter((i) => {
+          const r = i.getBoundingClientRect();
+          return r.bottom > st.top && r.top < st.bottom && i.complete && i.naturalWidth > 0;
+        }).length;
+      });
+      if (shown) break;
+    }
+    ok(shown > 0, `${name}: thumbnails in view loaded (${shown} in ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    const asked = await page.evaluate(() => [...document.querySelectorAll('[data-r="strip"] a img')].map((i) => !!i.getAttribute("src")));
+    ok(asked.length <= 12 || asked.filter(Boolean).length < asked.length, `${name}: thumbnails load as they come into view (${asked.filter(Boolean).length}/${asked.length} requested)`);
+  }
   await audit(s, `${name} editor`);
   await zoomCheck(s, name, !phone && !ctxOpts.hasTouch);
   if (live) { await s.browser.close(); return s.errors; }
