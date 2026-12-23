@@ -143,6 +143,12 @@ async function touchChecks(p, cdp, start) {
     for (let i = 1; i <= 5; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((x1 - x0) * i) / 5, y: y + i }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
+  // on the last page there is no next page to swipe to: start one page back
+  const pages = await p.evaluate(() => Number(document.querySelector('[data-testid="mobile-reader"]')?.dataset.pages) || 0);
+  if (pages && start >= pages && start > 1) {
+    await swipe(area.x + area.width * 0.2, area.x + area.width * 0.8);
+    await waitPage(p, --start);
+  }
   // swiping changes the page in place: no reload, no scroll or layout jump
   const where = () => p.evaluate(() => ({
     marker: window.__e2eMarker || null, scrollY: window.scrollY,
@@ -186,7 +192,7 @@ async function touchChecks(p, cdp, start) {
       await strip.evaluate((s) => { s.scrollLeft += 300; });
       await p.waitForTimeout(400);
       if (await field(p) !== start) throw new Error("scrolling the filmstrip changed the page");
-      const target = start + 2;
+      const target = pages && start + 2 > pages ? (start > 1 ? start - 1 : start) : start + 2;
       const thumb = p.locator(`[data-testid="filmstrip"] [data-thumb="${target}"]`);
       await thumb.scrollIntoViewIfNeeded();
       t = Date.now();
@@ -199,6 +205,9 @@ async function touchChecks(p, cdp, start) {
       await waitPage(p, start);
     }
   }
+  // the scrubber checks page several steps: a short document cannot show them
+  if (pages && pages < 8) { out.scrubSkipped = `${pages} pages`; out.touchEndPage = await field(p); return out; }
+  if (await p.locator('[data-bars="hidden"]').count()) await p.locator('[data-testid="page-area"]').click();
   const bar = await p.locator('[data-testid="page-scrubber"]').boundingBox();
   const by = bar.y + bar.height / 2, bx = bar.x + bar.width / 2;
   await p.mouse.click(bar.x + 30, by); // tap: nothing
