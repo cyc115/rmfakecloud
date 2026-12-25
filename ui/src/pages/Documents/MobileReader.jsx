@@ -85,7 +85,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
   const tagCount = docTagList.length + (pageTags ? pageTags.length : 0);
 
   return (
-    <div className="mobile-reader" data-testid="mobile-reader" data-page={page} data-bars={chrome ? "shown" : "hidden"}
+    <div className="mobile-reader" data-testid="mobile-reader" data-page={page} data-pages={pages} data-bars={chrome ? "shown" : "hidden"}
       style={{ position: "fixed", inset: 0, zIndex: 1040, background: "#111315", overflow: "hidden", display: "flex", flexDirection: "column" }}>
       {chrome && (
         <div data-testid="reader-top" onPointerDown={poke} style={{ ...bar, top: 0, padding: "8px 8px 8px 4px", borderBottom: "1px solid #343a40", display: "flex", alignItems: "center", gap: 4 }}>
