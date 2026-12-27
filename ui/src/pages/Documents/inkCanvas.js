@@ -11,6 +11,7 @@ import { Saver, afterSave } from "./inkEdit";
 
 const PW = 1404, PH = 1872, OX = 702, RULE = 52, ERASE_R = 12, BOX = 30;
 const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebooks / Work.";
+const LOAD_TIMEOUT_MS = 20000;  // a page GET that has not answered by then failed (network), with Retry
 
 const HTML = `
   <header>
@@ -240,6 +241,7 @@ export function mountInkEditor(root, opts) {
     if (ev.pointerType === "pen") penSeen = true;
     else if (ev.pointerType === "mouse" && ev.button !== 0) return;
     ev.preventDefault();
+    if (failedLoad || !view) { setStatus("Page " + n + " is not loaded: Retry first."); return; }
     if (!view.editable) { setStatus(READ_ONLY); return; }
     if (undoing) return;
     try { live.setPointerCapture(ev.pointerId); } catch (e) { /* a pointer the browser no longer tracks */ }
@@ -528,7 +530,35 @@ export function mountInkEditor(root, opts) {
     else if (ev.key === "ArrowLeft" && !$("prev").disabled) go(n - 1);
     else if (ev.key === "ArrowRight" && !$("next").disabled) go(n + 1);
   });
-  function banner(s) { const b = $("banner"); b.textContent = s; b.classList.toggle("show", !!s); }
+  function banner(s, retry) {
+    const b = $("banner"); b.textContent = s; b.classList.toggle("show", !!s);
+    if (retry) { const r = document.createElement("button"); r.dataset.r = "retry"; r.textContent = "Retry"; r.onclick = retry; b.append(" ", r); }
+  }
+  // a GET that gives up: over the slow link home a dropped connection otherwise left "Loading page 43…" forever (2026-12-27)
+  // the page did not load: the old page stays dimmed under the message and takes no ink
+  let failedLoad = false;
+  function loadFailed(why, keep) {
+    failedLoad = true; $("wrap").classList.add("ie-stale");
+    if (view) {
+      $("pageNo").textContent = n + "/" + view.page_count;
+      $("sub").textContent = (mode === "phone" ? (view.path.split(" / ").pop() || "") : view.path) + " · page " + n + " of " + view.page_count;
+      strip();
+    }
+    setStatus("Page " + n + " did not load.");
+    banner("Page " + n + " did not load: " + why + ".", () => { banner(""); load(keep); });
+    refreshButtons();
+  }
+  async function getJSON(u, ms = LOAD_TIMEOUT_MS) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+    try {
+      const r = await fetch(u, { cache: "no-store", signal: ac.signal });
+      return { r, j: await r.json().catch(() => ({})) };
+    } finally { clearTimeout(t); }
+  }
+  function netError(e) {
+    return e && e.name === "AbortError" ? "no answer in " + Math.round(LOAD_TIMEOUT_MS / 1000) + " s: the connection home is slow or down"
+      : "the connection home dropped";
+  }
   async function go(m) {
     if (changes() && !(await saver.flush())) { banner("This page is not saved yet. Trying again; turn the page once it says Saved."); return; }
     n = m; undoStack = []; redoStack = []; state = "idle";
@@ -606,10 +636,16 @@ export function mountInkEditor(root, opts) {
   // keep: the changes not saved yet stay (erasures of strokes that are gone are dropped)
   async function load(keep) {
     setStatus("Loading page " + n + "…");
-    const r = await fetch(url(), { cache: "no-store" });
-    const j = await r.json().catch(() => ({}));
-    if (closed) return false;
-    if (!r.ok) { setStatus(j.error || ("HTTP " + r.status)); return false; }
+    const want = n;
+    let r, j;
+    try { ({ r, j } = await getJSON(url())); }
+    catch (e) {
+      if (!closed && want === n) loadFailed(netError(e), keep);
+      return false;
+    }
+    if (closed || want !== n) return false;
+    if (!r.ok) { loadFailed(j.error || ("HTTP " + r.status), keep); return false; }
+    failedLoad = false; $("wrap").classList.remove("ie-stale");
     view = j;
     if (!keep) { added = []; erased = new Set(); texts = []; }
     else { const ids = new Set(view.strokes.map((s) => s.id)); erased = new Set([...erased].filter((id) => ids.has(id))); }

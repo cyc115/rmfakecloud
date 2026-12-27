@@ -11,12 +11,16 @@ export default function PasscodeResets() {
   const [resets, setResets] = useState([]);
   const [error, setError] = useState("");
 
+  // a background poll every 5 s: a dropped connection (slow link home) only skips one round. It used to
+  // leave "TypeError: Failed to fetch" above every page until reload (2026-12-27).
   const load = () => {
     apiservice
       .listPasscodeResets()
-      .then((list) => setResets(Array.isArray(list) ? list : []))
-      .catch((e) => setError(e.toString()));
+      .then((list) => { setResets(Array.isArray(list) ? list : []); setError(""); })
+      .catch(() => {});
   };
+  const failed = (what) => (e) =>
+    setError(`Could not ${what} the passcode reset: ${e instanceof TypeError ? "the connection home dropped, try again" : e.message || e}`);
 
   useEffect(() => {
     if (!user) {
@@ -32,32 +36,26 @@ export default function PasscodeResets() {
     apiservice
       .approvePasscodeReset(uuid)
       .then(load)
-      .catch((e) => setError(e.toString()));
+      .catch(failed("approve"));
   };
 
   const dismiss = (uuid) => {
     apiservice
       .dismissPasscodeReset(uuid)
       .then(load)
-      .catch((e) => setError(e.toString()));
+      .catch(failed("dismiss"));
   };
 
   if (!user) {
     return null;
   }
-  if (error) {
-    return (
-      <Container fluid className="pt-3">
-        <div className="alert alert-danger mb-0">{error}</div>
-      </Container>
-    );
-  }
-  if (resets.length === 0) {
+  if (resets.length === 0 && !error) {
     return null;
   }
 
   return (
     <Container fluid className="pt-3">
+      {error && <div className="alert alert-danger mb-2" data-testid="passcode-error">{error}</div>}
       <ListGroup className="mb-0">
         {resets.map((r) => (
           <ListGroup.Item
