@@ -16,7 +16,7 @@ import (
 // font-size style. No CSS classes, no flexbox, no images.
 
 // tagHelpGroups the sections, in order
-var tagHelpGroups = []string{"MOVE OR DELETE THE DOCUMENT", "CHANGE TAGS", "SEND TO THE VAULT", "STOP RULES"}
+var tagHelpGroups = []string{"MOVE OR DELETE THE DOCUMENT", "CHANGE TAGS", "SEND TO MUSE", "SEND TO THE VAULT", "STOP RULES"}
 
 // TagHelpRow one line of the table
 type TagHelpRow struct {
@@ -31,7 +31,9 @@ type TagHelpRow struct {
 }
 
 // TagHelp the rows and the "automatic" notes of the enabled rules, in rule
-// order, plus the fixed rows (-inbox, no automation)
+// order, plus the fixed rows (#muse, -inbox, no automation). #muse is not a
+// rule: rm-pages reads it off the page and sends the page to Muse (homelab
+// scripts/rm-pages/muse_tag.py)
 func TagHelp(cfg *automation.Config) (rows []TagHelpRow, auto []string) {
 	index := map[string]int{}
 	add := func(r TagHelpRow) {
@@ -62,7 +64,7 @@ func TagHelp(cfg *automation.Config) (rows []TagHelpRow, auto []string) {
 			where := placeNames(r)
 			switch {
 			case t.Type == automation.TriggerPageTagged && automation.NormalizeTag(t.Tag) != "":
-				add(TagHelpRow{Group: tagHelpGroups[2], Tag: "#" + strings.TrimSpace(t.Tag), On: "a page or the doc",
+				add(TagHelpRow{Group: tagHelpGroups[3], Tag: "#" + strings.TrimSpace(t.Tag), On: "a page or the doc",
 					Where: where, Limits: kindLimit(r), What: pageActionText(a.Type)})
 			case t.Type == automation.TriggerPageChanged:
 				auto = append(auto, fmt.Sprintf("Changed pages in %s%s go to the vault%s.",
@@ -116,11 +118,13 @@ func TagHelp(cfg *automation.Config) (rows []TagHelpRow, auto []string) {
 			add(TagHelpRow{Group: group, Tag: "#" + t, On: "doc or any page", Where: where, Limits: limits, What: what})
 		}
 	}
+	add(TagHelpRow{Group: tagHelpGroups[2], Tag: "#muse", On: "any page, by pen",
+		Where: []string{"anywhere"}, What: "<b>Muse</b> does what you write after it. An arrow or circle shows what you mean."})
 	if extracts {
-		add(TagHelpRow{Group: tagHelpGroups[2], Tag: "-inbox", On: "a line, heading or page top",
+		add(TagHelpRow{Group: tagHelpGroups[3], Tag: "-inbox", On: "a line, heading or page top",
 			Where: []string{"pages that send to-dos"}, What: "That line, block or page is not added to the inbox."})
 	}
-	add(TagHelpRow{Group: tagHelpGroups[3], Tag: "no automation", On: "doc (tag menu)",
+	add(TagHelpRow{Group: tagHelpGroups[4], Tag: "no automation", On: "doc (tag menu)",
 		Where: []string{"anywhere"}, What: "Every rule skips this document."})
 	sort.SliceStable(rows, func(i, j int) bool { return groupRank(rows[i].Group) < groupRank(rows[j].Group) })
 	return rows, auto
