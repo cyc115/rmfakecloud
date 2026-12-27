@@ -6,16 +6,16 @@ import { readLocalPage, writeLocalPage, resumePage } from "./viewPosition";
 import { swipeStep } from "./scrub";
 import MobileReader from "./MobileReader";
 import InkEditor from "./InkEditor";
-import { canEdit, editParam, withEditParam } from "./inkEdit";
+import TagPanel from "./TagPanel";
+import { canEdit, editParam, folderPath, withEditParam } from "./inkEdit";
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
 import Navbar from 'react-bootstrap/Navbar';
 import { FaChevronRight, FaChevronLeft, } from "react-icons/fa6";
 import { AiOutlineDownload } from "react-icons/ai";
-import { FaPen } from "react-icons/fa6";
 import constants from "../../common/constants";
-import useIsMobile, { useTouchReader } from "../../hooks/useIsMobile";
+import useIsMobile, { useIsPhone, useTouchReader } from "../../hooks/useIsMobile";
 
 import apiservice from "../../services/api.service"
 import NameTag from "../../components/NameTag"
@@ -53,8 +53,18 @@ export default function FileViewer({ file, onSelect }) {
   const isMobile = useIsMobile();
   // phones and iPads: the clean full-screen reader
   const touchReader = useTouchReader();
+  // the notebooks Mike may write in: read and written on one screen (InkEditor unified), except on a phone
+  const writable = canEdit(file);
+  const editing = writable && editParam(location.search);
+  const phone = useIsPhone();
+  const [unified, setUnified] = useState(writable && !phone);
+  // a window made narrow keeps the screen it is on (strokes may be waiting there); a phone's reader in a
+  // window made wide moves over, unless its editor is open
+  useEffect(() => { if (writable && !phone && !editing) setUnified(true); }, [writable, phone, editing]);
+  const editor = useRef(null);
   // set the page and keep the address in step (replace: paging adds no history)
   const goTo = (n) => {
+    if (unified) { if (editor.current) editor.current.go(n); return; }
     setPage(n);
     history.replace({ search: withPageParam(history.location.search, n) });
   };
@@ -75,6 +85,19 @@ export default function FileViewer({ file, onSelect }) {
   }, [file.id]);
   const pdfRef = useRef(null);
   const [numPages, setNumPages] = useState(null);
+  // the one-screen reader opens on the resume page and reports the page count itself
+  useEffect(() => {
+    if (!unified || resume === undefined || loaded) return;
+    const n = fromUrl.current ? wantedPage.current : resume || 1;
+    if (n === wantedPage.current) return;
+    setPage(n);
+    history.replace({ search: withPageParam(history.location.search, n) });
+  }, [unified, resume, loaded, history]);
+  const onInfo = ({ pages: count }) => {
+    if (loaded && count !== pages) loadTags();  // pages were added or removed: the page tags moved
+    setPages(count);
+    setLoaded(true);
+  };
   const onLoadSuccess = (pdf) => {
     pdfRef.current = pdf;
     setNumPages(pdf.numPages);
@@ -134,13 +157,18 @@ export default function FileViewer({ file, onSelect }) {
   };
   // document and page tags; null until loaded, or when they cannot be read
   const [docTags, setDocTags] = useState(null);
-  useEffect(() => {
-    let live = true;
-    setDocTags(null);
+  const tagsAsk = useRef(0);
+  const loadTags = () => {
+    const ask = ++tagsAsk.current;
     apiservice.documentTags(file.id)
-      .then((t) => { if (live) setDocTags(t); })
+      .then((t) => { if (ask === tagsAsk.current) setDocTags(t); })
       .catch(() => {});
-    return () => { live = false; };
+  };
+  useEffect(() => {
+    setDocTags(null);
+    loadTags();
+    return () => { tagsAsk.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.id]);
   // suggestions for the "+ tag" fields: every tag in use (page tags, document tags)
   const [suggest, setSuggest] = useState([]);
@@ -191,9 +219,6 @@ export default function FileViewer({ file, onSelect }) {
     return () => resizeObserver.disconnect();
   }, [isMobile]);
 
-  // edit mode (rm Edit): ?edit=1, only on notebooks Mike may write in
-  const writable = canEdit(file);
-  const editing = writable && editParam(location.search);
   // bumped after an edit, so the PDF is fetched again with the new ink
   const [rev, setRev] = useState(0);
   const setEditing = (on) => history.replace({ search: withEditParam(history.location.search, on) });
@@ -205,7 +230,6 @@ export default function FileViewer({ file, onSelect }) {
     if (changed) setRev((r) => r + 1);
     setEditing(false);
   };
-  const editor = editing && <InkEditor file={file} page={page} onPage={onEditPage} onClose={onEditClose} />;
   const pdfUrl = rev ? `${downloadUrl}?v=${rev}` : downloadUrl;
 
   // TODO: add loading and error handling
@@ -242,6 +266,38 @@ export default function FileViewer({ file, onSelect }) {
     }
   },[pdfjs])
 
+  // the document's PDF for the editor: the page image until its strokes land. Asked again (a new
+  // address, past the browser's copy) once pages were added or removed.
+  const pdfTask = useRef(null);
+  const pdfAsk = useRef(0);
+  const loadPdf = () => {
+    const old = pdfTask.current;
+    const url = pdfAsk.current++ ? `${downloadUrl}?v=${Date.now()}` : pdfUrl;
+    pdfTask.current = pdfjs.getDocument({ url, ...options });
+    if (old) old.destroy().catch(() => {});
+    pdfTask.current.promise.catch(() => {});
+    return pdfTask.current.promise;
+  };
+  const onEditorReady = (ed) => {
+    editor.current = ed;
+    if (!ed && pdfTask.current) { pdfTask.current.destroy().catch(() => {}); pdfTask.current = null; pdfAsk.current = 0; }
+  };
+  const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, onReady: onEditorReady, onPage: onEditPage };
+  const toFolder = () => onSelect(file.parent);
+
+  // Mac and iPad: a notebook Mike may write in is read and written on one screen; ?edit=1 opens it with
+  // the pen picked
+  if (unified) {
+    if (resume === undefined) return <div className="ink-ed" aria-busy="true" />;  // where was he? (≤ 2 s)
+    return (
+      <InkEditor {...editorProps} page={loaded || fromUrl.current ? page : resume || 1} unified pen={editing} onInfo={onInfo} onBack={toFolder}
+        onTool={(reading) => { if (reading && editParam(history.location.search)) setEditing(false); }}
+        onDownload={(kind) => (kind === "pdf" ? onDownloadPdf() : onDownloadRmdoc())}
+        tags={docTags && <TagPanel page={page} docTagList={docTagList} pageTags={pageTags} pageId={pageId} tagged={tagged}
+          editTags={editTags} busy={busy} suggest={suggest} goTo={goTo} />} />
+    );
+  }
+
   // phones and iPads: the full-screen reader (page only; a tap shows the bars)
   if (touchReader && file) {
     return (
@@ -249,11 +305,11 @@ export default function FileViewer({ file, onSelect }) {
       <MobileReader file={file} page={page} pages={pages} loaded={loaded} goTo={goTo}
         documentProps={{ file: pdfUrl, onLoadSuccess, options }}
         onWrite={writable ? () => setEditing(true) : null}
-        onBack={() => onSelect(file.parent && file.parent.level >= 0 ? file.parent : { id: "root" })}
+        onBack={toFolder}
         docTagList={docTagList} pageTags={pageTags} pageId={pageId} tagged={tagged}
         editTags={editTags} busy={busy} suggest={suggest}
         onDownloadPdf={onDownloadPdf} onDownloadRmdoc={onDownloadRmdoc} />
-      {editor}
+      {editing && <InkEditor {...editorProps} onClose={onEditClose} />}
       </>
     );
   }
@@ -284,12 +340,6 @@ export default function FileViewer({ file, onSelect }) {
         )}
         <div style={{ flex: 1 }}></div>
 
-        {writable && (
-          <Button size="sm" variant="primary" style={{ marginRight: 8 }} aria-label="Write on this page"
-            title="Write on this page: Pencil, mouse or finger; saves by itself" onClick={() => setEditing(true)}>
-            <FaPen /> Write
-          </Button>
-        )}
         <Dropdown align="end">
           <Dropdown.Toggle size="sm" variant="secondary">
             <AiOutlineDownload />
@@ -338,7 +388,6 @@ export default function FileViewer({ file, onSelect }) {
           </Document>
         </div>
       )}
-      {editor}
     </>
   );
 }

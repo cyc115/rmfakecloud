@@ -1,16 +1,19 @@
-// End-to-end check of the viewer's edit mode (rm Edit) in a real browser, on a Mac window, an
-// iPad and a phone: the Write button shows only on writable notebooks, the editor draws the page,
-// a pen stroke, an eraser drag, typed text and a ☑ tap each save by themselves (no Save button),
-// undo after a save calls the undo route, Done goes back to the viewer, which fetches the PDF again.
-// Pages: the Page menu (⋯ on iPad/phone) adds a page (Undo toast removes it), removing an inked
-// page asks first and a blank one does not, Removed pages restores; on the Mac also the + between
-// thumbnails and a thumbnail's right-click menu.
+// End-to-end check of the one-screen notebook viewer (reader + rm Edit) in a real browser, on Mac
+// windows (dark 1280, light 960, dark 673), an iPad and a phone, clicking the real controls:
+// - a writable notebook opens in read with the tool row (no Read/Write switch); its page shows before its
+//   strokes land; picking a pen neither reloads nor moves anything; strokes written before the ink lands
+//   wait (also over a reload of the tab) and save on top of the ink that landed; the eraser and ☑ wait;
+//   a failed ink load ends in Retry and loses nothing; a 409 reloads the page and sends once more.
+// - tools, options pill, floating undo/redo, sidebar, Tags, ⋯ menu (zoom, downloads, pages), ‹.
+// - iPad: the Pencil writes also in read, fingers scroll, pinch, swipe, tap. Phone: the clean reader
+//   and its editor. PDFs and other notebooks: the plain viewer.
+// - the home-screen app: manifest, icons, viewport.
 //
 // Mocked (default): serves ui/dist and answers /ui/api/* in the browser, so nothing is written
-// anywhere.  npx pnpm@9 -C ui build && node test/e2e/inkedit.mjs
+// anywhere.  npx pnpm@9 -C ui build && node test/e2e/inkedit.mjs     (ONLY=mac,ipad for some cases)
 // Live (read-only, no writes): RMFC_URL=https://remarkable.svc.mikechen.info RMFC_JWT_SECRET=...
-// DOC=<writable doc id> LIVE=1 node test/e2e/inkedit.mjs  -- opens the editor, checks it drew the
-// page, the Write button and no errors; every POST is blocked.
+// DOC=<writable doc id> PAGE=1 LIVE=1 node test/e2e/inkedit.mjs  -- opens the notebook, checks the page
+// image, then the ink in its place, and no errors; every POST is blocked.
 import { chromium, devices } from "playwright";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -35,7 +38,8 @@ if (live) {
     const p = decodeURIComponent(new URL(req.url, "http://x").pathname);
     let f = path.join(dist, p);
     if (!f.startsWith(dist) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(dist, "index.html");
-    const type = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".mjs": "text/javascript" }[path.extname(f)];
+    const type = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".mjs": "text/javascript",
+      ".webmanifest": "application/manifest+json", ".png": "image/png", ".ico": "image/x-icon" }[path.extname(f)];
     res.writeHead(200, type ? { "Content-Type": type } : {});
     fs.createReadStream(f).pipe(res);
   });
@@ -43,10 +47,20 @@ if (live) {
   base = `http://127.0.0.1:${server.address().port}`;
 }
 
-// a two-page PDF, 1404 x 1872 points, blank
-function pdf() {
-  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1404 1872] >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1404 1872] >>"];
+// the mock notebook's PDF: the page's two strokes where the live ink has them, and at the bottom a gray
+// box that only the PDF has, so a test can tell the page image from the live ink
+const LONG = 2125, MARK = [600, 1780];  // its centre, page units
+// long: page 1 reaches down to y 2125, as rm-pages renders a page with ink below the tablet's edge
+function pdf(pages, long) {
+  const n = pages.length;
+  const kids = pages.map((_, i) => `${3 + 2 * i} 0 R`).join(" ");
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`];
+  pages.forEach((id, i) => {
+    const H = long && i === 0 ? LONG : 1872;
+    const ink = id.startsWith("new") ? "" : [300, 404, ...(H > 1872 ? [2100] : [])].map((y) => `202 ${H - y} m 502 ${H - y} l S `).join("");
+    const c = `q 3.6 w 0 G ${ink}0.6 g ${MARK[0] + 702 - 20} ${H - MARK[1] - 20} 40 40 re f Q`;
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1404 ${H}] /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
+  });
   let s = "%PDF-1.4\n";
   const offs = objs.map((o, i) => { const at = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
   const xref = s.length;
@@ -60,18 +74,25 @@ const tree = {
   Entries: [
     { id: "f-nb", name: "Notebooks", isFolder: true, lastModified: now, children: [
       { id: "nb-inbox", name: "inbox", type: "notebook", lastModified: now, size: 1 },
+      { id: "nb-long", name: "Work", type: "notebook", lastModified: now, size: 1 },
       { id: "nb-ideas", name: "Ideas", type: "notebook", lastModified: now, size: 1 },
     ] },
     { id: "pdf-ai", name: "AI in software engineering at Google", type: "pdf", lastModified: now, size: 1 },
+    { id: "nb-top", name: "AI scratch", type: "notebook", lastModified: now, size: 1 },  // in no folder
   ],
   Trash: [],
 };
 const stroke = (id, x, y) => ({ id, by: "tablet", box: [x, y - 4, 300, 8],
   seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: [x, y, x + 100, y + 2, x + 200, y - 2, x + 300, y] }] });
 
-function mockApi(page, log) {
+
+// ctl: hold[n] = a gate the stroke GET of page n waits for; fail[n] = how many of its GETs drop;
+// conflict = the next save finds the page changed on the tablet
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); p.open = open; return p; };
+function mockApi(page, log, ctl) {
   let hash = "a".repeat(64), editId = 0, seq = 0;
-  const pages = ["p1", "p2"], removed = [];
+  const pages = ["p1", "p2"], removed = [], tags = { doc: ["plans"], p1: [], p2: ["todo"] };
+  ctl.hash = () => hash;
   return page.route("**/ui/api/**", async (route) => {
     const req = route.request();
     const u = new URL(req.url());
@@ -79,9 +100,16 @@ function mockApi(page, log) {
     const json = (o, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(o) });
     let m;
     if (p === "/documents") return json(tree);
-    if ((m = p.match(/^\/documents\/([^/]+)$/))) return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf() });
+    if ((m = p.match(/^\/documents\/([^/]+)$/))) return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf(pages, m[1] === "nb-long") });
     if (p.endsWith("/position")) return req.method() === "GET" ? json({ page: 0, source: "none" }) : json({});
-    if (p.endsWith("/tags")) return json({ tags: [], pages: [{ id: "p1", tags: [] }, { id: "p2", tags: [] }] });
+    if (p.endsWith("/tags")) {
+      if (req.method() === "POST") {
+        const b = req.postDataJSON(), k = b.page_id || "doc";
+        log.push({ path: p, body: b });
+        tags[k] = [...(tags[k] || []).filter((t) => !b.remove.includes(t)), ...b.add];
+      }
+      return json({ tags: tags.doc, pages: pages.map((id) => ({ id, tags: tags[id] || [] })) });
+    }
     if (p.startsWith("/automation/page-tags")) return json({ tags: [] });
     if ((m = p.match(/^\/edit\/docs\/([^/]+)\/thumbs\/(\d+)$/))) return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
     // pages: a live list the insert/remove/restore routes change, like rm-pages + rmfakecloud
@@ -112,17 +140,22 @@ function mockApi(page, log) {
     if ((m = p.match(/^\/edit\/docs\/([^/]+)\/pages\/(\d+)(\/undo)?$/))) {
       const n = +m[2];
       if (req.method() === "GET") {
+        if (ctl.hold[n]) await ctl.hold[n];
+        if (ctl.fail[n] > 0) { ctl.fail[n]--; return route.abort("internetdisconnected"); }
         if (n > pages.length) return json({ error: "page " + n + " is not in this document" }, 404);
         const id = pages[n - 1];
-        return json({ doc_id: m[1], title: "inbox", path: "Notebooks", n, page_count: pages.length, page_id: id, hash,
+        const long = m[1] === "nb-long";  // page 1 longer than the tablet's, page 2 with typed text
+        return json({ doc_id: m[1], title: long ? "Work" : m[1] === "nb-top" ? "AI scratch" : "inbox", ...(long && n === 2 ? { typed: true } : {}), path: m[1] === "nb-top" ? "" : "Notebooks", n, page_count: pages.length, page_id: id, hash,
           editable: true, pages_editable: true, removed_count: removed.length, pdf_page: null, tablet_changed_at: null,
           pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 },
-          strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404)] });
+          strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404), ...(long && n === 1 ? [stroke("1:12", -500, 2100)] : [])] });
       }
-      const body = req.postDataJSON();
-      log.push({ path: p, body });
+      const body = req.postDataJSON(), entry = { path: p, body, status: 200 };
+      log.push(entry);
+      if (ctl.conflict && !m[3]) { ctl.conflict = false; hash = crypto.randomBytes(32).toString("hex"); }
       if (m[3]) return json({ hash: (hash = crypto.randomBytes(32).toString("hex")), edit_id: ++editId, undone: body.edit_id });
-      if (body.base_hash !== hash) return json({ error: "the page changed" }, 409);
+      if (body.base_hash !== hash) entry.status = 409;
+      if (entry.status === 409) return json({ error: "the page changed" }, 409);
       hash = crypto.randomBytes(32).toString("hex");
       return json({ hash, edit_id: ++editId, added: (body.add || []).length, erased: (body.erase || []).length, texts: (body.texts || []).length });
     }
@@ -151,19 +184,31 @@ async function session(name, ctxOpts) {
   page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
   page.on("console", (m) => { if (m.type() === "error" && !/ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push("console: " + m.text()); });
   page.on("response", (r) => { if (r.status() >= 400 && !r.url().includes("/glitchtip")) errors.push(`HTTP ${r.status()} ${r.url()}`); });
-  const log = [];
+  const log = [], ctl = { hold: {}, fail: {}, conflict: false };
+  page.on("dialog", (d) => d.accept().catch(() => {}));  // "leave? strokes not saved" on a reload
   // live: nothing is written; a write (e.g. the viewer's reading position) gets a fake 200, not an
   // abort, which Chromium would log as a console error
-  if (live) await page.route("**/*", (r) => (r.request().method() === "GET" || r.request().method() === "HEAD" ? r.continue()
-    : r.fulfill({ status: 200, contentType: "application/json", body: "{}" })));
-  else await mockApi(page, log);
-  return { browser, page, errors, log, name };
+  if (live) await page.route("**/*", async (r) => {
+    const m = r.request().method() === "GET" && r.request().url().match(/\/edit\/docs\/[^/]+\/pages\/(\d+)$/);
+    if (m && ctl.hold[m[1]]) await ctl.hold[m[1]];
+    return (r.request().method() === "GET" || r.request().method() === "HEAD" ? r.continue()
+    : r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+  });
+  else await mockApi(page, log, ctl);
+  return { browser, ctx, page, errors, log, ctl, name };
 }
 
 const isSave = (x) => /\/pages\/\d+$/.test(x.path);
-const waitSaves = async (s, k) => {
-  for (let i = 0; i < 60 && s.log.filter(isSave).length < k; i++) await s.page.waitForTimeout(100);
-  return s.log.filter(isSave);
+const saves = (s) => s.log.filter(isSave);
+// the save after the first k, once it arrived (null: none came)
+const save = async (s, k) => {
+  for (let i = 0; i < 60 && saves(s).length <= k; i++) await s.page.waitForTimeout(100);
+  return saves(s)[k] || null;
+};
+const undos = (s) => s.log.filter((x) => x.path.endsWith("/undo"));
+const until = async (s, fn, ms = 5000) => {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; await s.page.waitForTimeout(50)) { const v = await fn(); if (v) return v; }
+  return null;
 };
 // the next page-op POST (insert/remove/restore) after `from` log entries
 const waitOp = async (s, from, re) => {
@@ -231,13 +276,20 @@ async function audit(s, label, scope = ".ink-ed") {
       if (!c.disabled && c.ratio < 3) bad.push(`${name} ${state}: ${c.fg} on ${c.bg} (${c.ratio.toFixed(1)}:1)`);
     }
   }
-  // no two controls drawn on top of each other (2026-12-27: redo sat on zoom in the narrow window)
-  const boxes = await page.evaluate((sc) => [...document.querySelectorAll(`${sc} header button, ${sc} [data-r="status"] button`)]
-    .filter((e) => e.offsetParent && getComputedStyle(e).visibility !== "hidden")
-    .map((e) => { const r = e.getBoundingClientRect(); return { n: e.dataset.r || e.textContent.trim().slice(0, 8), x: r.left, y: r.top, r: r.right, b: r.bottom }; })
-    .filter((r) => r.r - r.x > 0), scope);
+  // no two controls drawn on top of each other, in the bar or in the floating pills, and no pill over the
+  // bar, the other pill or a message (2026-12-27: redo sat on zoom in the narrow window)
+  const boxes = await page.evaluate(() => {
+    const ed = document.querySelector(".ink-ed") || document.querySelector('[data-testid="mobile-reader"]');
+    const all = [...ed.querySelectorAll('header button, [data-testid="reader-top"] button, [data-r="tools"] button, [data-r="status"] button, [data-r="hist"], [data-r="hist"] button, [data-r="opts"], [data-r="opts"] button, [data-r="banner"], [data-r="banner"] button, [data-r="ptoast"].show, [data-r="ptoast"].show button, [data-r="selbar"], [data-r="selbar"] button')];
+    // the open Tags panel lies over all of it on purpose (barFlow checks nothing covers it)
+    return all.filter((e) => !e.closest(".ie-tagpop") && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").map((e) => {
+      const r = e.getBoundingClientRect(), box = e.closest('[data-r="hist"], [data-r="opts"], [data-r="banner"], [data-r="ptoast"], [data-r="selbar"]');
+      return { n: e.dataset.r || e.getAttribute("aria-label") || e.textContent.trim().slice(0, 8), box: box ? box.dataset.r : "", whole: e === box, x: r.left, y: r.top, r: r.right, b: r.bottom };
+    }).filter((r) => r.r - r.x > 0);
+  });
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const a = boxes[i], c = boxes[j];
+    if (a.box && a.box === c.box && (a.whole || c.whole)) continue;  // a pill and its own buttons
     if (Math.min(a.r, c.r) - Math.max(a.x, c.x) > 1 && Math.min(a.b, c.b) - Math.max(a.y, c.y) > 1) bad.push(`${a.n} overlaps ${c.n}`);
   }
   await page.mouse.move(1, 1);
@@ -245,160 +297,514 @@ async function audit(s, label, scope = ".ink-ed") {
   await page.screenshot({ path: `${out}/${label.replace(/[^\w-]+/g, "_")}.png` });
 }
 
-// The connection home drops (China, 2026-12-27): a page that does not load ends in a clear message with
-// Retry, not "Loading page 43…" forever; Retry loads it. A failed background poll shows no error banner.
-async function netFlow(s, name) {
-  if (live) return;
-  const { page } = s;
-  const [cur, count] = (await page.locator('[data-r="pageNo"]').innerText()).split("/").map(Number);
-  const dir = cur < count ? "next" : "prev", to = cur < count ? cur + 1 : cur - 1;
-  await page.route(`**/ui/api/edit/docs/*/pages/${to}`, (r) => r.abort("internetdisconnected"), { times: 1 });
-  // the phone pages with the arrows by the title (back/fwd); the others with prev/next
-  const btn = page.locator(`[data-r="${dir}"]`);
-  await ((await btn.isVisible()) ? btn : page.locator(`[data-r="${dir === "next" ? "fwd" : "back"}"]`)).click();
-  const msg = page.locator('[data-r="banner"]').filter({ hasText: new RegExp(`Page ${to} did not load`) });
-  ok(await msg.waitFor({ timeout: 5000 }).then(() => true, () => false), `${name}: a dropped page load says so (${await page.locator('[data-r="banner"]').innerText().catch(() => "")})`);
-  ok(!/^Loading page/.test(await page.locator('[data-r="msg"]').innerText()), `${name}: not stuck on "Loading page ${to}…"`);
-  ok(await pageNoIs(page, `${to}/${count}`) && await page.locator('[data-r="wrap"].ie-stale').count() === 1,
-    `${name}: the counter says page ${to}; the old page is dimmed and takes no ink`);
-  await page.screenshot({ path: `${out}/${name}-load-failed.png` });
-  await audit(s, name + " load failed");
-  await page.locator('[data-r="retry"]').click();
-  ok(await pageNoIs(page, `${to}/${count}`) && await page.locator('[data-r="banner"]').isHidden(), `${name}: Retry loads the page and clears the message`);
-}
-async function passcodePollCheck(s, name) {
-  if (live) return;
-  const { page } = s;
-  await page.route("**/ui/api/passcode/resets", (r) => r.abort("internetdisconnected"), { times: 1 });
-  await page.waitForTimeout(5600);  // one poll round fails
-  ok(await page.locator(".alert-danger").count() === 0 && await page.getByText("Failed to fetch").count() === 0,
-    `${name}: a failed background poll shows no "Failed to fetch" banner`);
-}
+// --- the page on screen ---------------------------------------------------------------------
+const R = (page, r) => page.locator(`[data-r="${r}"]`);
+const canvasBox = (page) => R(page, "live").boundingBox();
+// page units (x -702..702, y 0..1872) to screen
+const at = (box, x, y) => [box.x + (x + 702) * box.width / 1404, box.y + y * box.width / 1404];
+const same = (a, b, tol = 0.6) => !!a && !!b && ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) <= tol);
+const show = (b) => b && `${b.x.toFixed(1)},${b.y.toFixed(1)} ${b.width.toFixed(1)}x${b.height.toFixed(1)}`;
+// the darkest pixel (0..255) drawn on the page canvas within r page units of a point
+const dark = (page, x, y, r = 5) => page.evaluate(([x, y, r]) => {
+  const c = document.querySelector('[data-r="base"]'), k = c.width / 1404, d = Math.max(1, Math.ceil(r * k));
+  const px = c.getContext("2d").getImageData(Math.round((x + 702) * k) - d, Math.round(y * k) - d, 2 * d + 1, 2 * d + 1).data;
+  let v = 255;
+  for (let i = 0; i < px.length; i += 4) v = Math.min(v, 255 + (px[i + 3] / 255) * ((px[i] + px[i + 1] + px[i + 2]) / 3 - 255));  // over the white page
+  return v;
+}, [x, y, r]);
+const isImage = async (page) => { const v = await dark(page, ...MARK, 3); return v > 120 && v < 190; };  // the PDF's gray box
+const inkLanded = (s) => until(s, async () => !(await R(s.page, "toolErase").isDisabled()), 8000);
+const pressed = async (page, r) => (await R(page, r).getAttribute("aria-pressed")) === "true";
+const savedDot = (s) => R(s.page, "saved").filter({ hasText: "Saved ✓" }).waitFor({ state: "attached", timeout: 6000 }).then(() => true, () => false);
 
-// ⤢ zoom: bigger page, but the toolbar stays on screen and only the page area scrolls
-async function zoomCheck(s, name, mac) {
-  const { page } = s;
-  if (await page.locator('[data-r="zoom"]').isHidden()) { ok(true, `${name}: no zoom button (pinch to zoom)`); return; }
-  const before = (await canvasBox(page)).width;
-  await page.locator('[data-r="zoom"]').click();
-  await page.waitForTimeout(200);
-  const after = (await canvasBox(page)).width;
-  const wrapW = await page.locator('[data-r="wrap"]').evaluate((w) => w.clientWidth);
-  ok(after > before, `${name}: zoom makes the page bigger (${Math.round(before)} -> ${Math.round(after)}px)`);
-  if (mac) ok(after <= wrapW, `${name}: zoomed page fits the window width (${Math.round(after)} <= ${wrapW})`);
-  await audit(s, `${name} zoomed`, ".ink-ed header");
-  await page.locator('[data-r="zoom"]').click();
-  await page.waitForTimeout(200);
-  ok(Math.abs((await canvasBox(page)).width - before) < 2, `${name}: zoom again returns to the normal size`);
-}
-
-// a stroke across the page at page-y `y` with the mouse (Mac) or a touch-less pointer
+// a stroke across the page at page-y `y` with the mouse
 async function drawLine(page, y, x0 = -300) {
-  const box = await canvasBox(page);
-  const [sx, sy] = at(box, x0, y);
+  const [sx, sy] = at(await canvasBox(page), x0, y);
   await page.mouse.move(sx, sy); await page.mouse.down();
-  for (let i = 1; i <= 8; i++) await page.mouse.move(sx + i * 14, sy + Math.sin(i) * 3);
+  for (let i = 1; i <= 8; i++) await page.mouse.move(sx + i * 14, sy);
   await page.mouse.up();
 }
-const lastSave = async (s, k) => { const v = await waitSaves(s, k); return v[k - 1] && v[k - 1].body; };
+async function goPage(s, n) {
+  const { page } = s;
+  for (let i = 0; i < 6; i++) {
+    const cur = Number((await R(page, "pageNo").textContent()).split("/")[0]);
+    if (cur === n) break;
+    const btn = R(page, cur < n ? "next" : "prev");
+    await ((await btn.isVisible()) ? btn : R(page, cur < n ? "fwd" : "back")).click();
+    await page.waitForTimeout(150);
+  }
+  await inkLanded(s);
+}
+// open the notebook in the one-screen viewer and wait for its page image or ink
+async function open(s, search, held, doc = "nb-inbox") {
+  if (held) s.ctl.hold[held] = gate();
+  await s.page.goto(`${base}/documents/${doc}${search}`);
+  await s.page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
+  return until(s, () => isImage(s.page), 8000);
+}
+const release = (s, n) => { s.ctl.hold[n].open(); delete s.ctl.hold[n]; };
+// an error the test caused itself (the mock's 409): taken off the list, exactly n of them
+function forgive(s, re, n) {
+  let k = 0;
+  for (let i = s.errors.length - 1; i >= 0; i--) if (re.test(s.errors[i])) { s.errors.splice(i, 1); k++; }
+  ok(k <= n, `${s.name}: only the expected errors (${k} of at most ${n} ${re})`);
+}
 
-// 6b. the toolbar (mockup 2026-12-22): three pens + highlighter with their own colour and width,
-// options on a second tap, redo, hold-E eraser (Mac), two-finger-tap undo + dockable pill (iPad)
+// 1. opens in read, the page image at once; a pen writes before the ink lands; nothing moves
+async function asyncInkFlow(s, name, kind) {
+  const { page } = s;
+  ok(await open(s, "?page=1", 1), `${name}: the page image shows before the page's strokes arrive`);
+  ok((await page.locator(".ink-ed").getAttribute("class")).split(" ").includes(kind), `${name}: ${kind} layout`);
+  ok(await pressed(page, "toolRead") && !(await pressed(page, "toolPen")), `${name}: opens in read`);
+  ok(await page.getByLabel("Write on this page").count() === 0 && await page.getByRole("button", { name: "Write", exact: true }).count() === 0
+    && await page.locator('[data-testid="mobile-reader"]').count() === 0, `${name}: no Read/Write switch, no separate reader`);
+  ok(await page.locator('[data-r="save"]').count() === 0 && await page.getByText("Save", { exact: true }).count() === 0, `${name}: no Save button`);
+  ok(!page.url().includes("edit=1") && page.url().includes("page=1"), `${name}: plain ?page=1 address`);
+  ok(await R(page, "toolErase").isDisabled() && await R(page, "check").isDisabled(), `${name}: eraser and ☑ greyed while the ink loads`);
+  ok(!(await R(page, "toolPen").isDisabled()) && !(await R(page, "hl").isDisabled()) && !(await R(page, "toolText").isDisabled()), `${name}: pen, highlighter and T ready`);
+  ok(await R(page, "opts").isHidden(), `${name}: no options pill in read`);
+  if (kind !== "phone") {
+    const tag = page.locator(".ie-tagbtn"), narrow = page.viewportSize().width <= 780;
+    await tag.waitFor({ timeout: 5000 });
+    ok(await tag.locator(".ie-tagicon").isVisible() === narrow && await tag.locator(".ie-taglab").isVisible() !== narrow, `${name}: the tag button says ${narrow ? "#" : "Tags"}`);
+  }
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  ok(wide <= 1, `${name}: no sideways scroll (${wide}px)`);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${out}/${name}-read-image.png` });
+  await audit(s, `${name} read, ink loading`);
+  // mouse in read: draws nothing
+  await drawLine(page, 900);
+  ok(await dark(page, -250, 900) > 200, `${name}: a mouse drag in read draws nothing`);
+  // read -> pen: same document, same page box
+  await page.evaluate(() => { window.__e2e = "kept"; });
+  const b0 = await canvasBox(page);
+  await R(page, "toolPen").click();
+  await page.waitForTimeout(200);
+  const b1 = await canvasBox(page);
+  ok(await page.evaluate(() => window.__e2e) === "kept" && same(b0, b1), `${name}: picking the pen neither reloads nor moves the page (${show(b0)} -> ${show(b1)})`);
+  ok(await pressed(page, "toolPen") && await R(page, "opts").isVisible(), `${name}: the pen is on, its options pill shows`);
+  // a stroke before the ink is here
+  const k = saves(s).length;
+  await drawLine(page, 1000);
+  ok(await dark(page, -250, 1000) < 80, `${name}: the stroke is on the page before the ink lands`);
+  await page.waitForTimeout(1600);
+  ok(saves(s).length === k && s.log.length === 0, `${name}: nothing is sent while the ink loads`);
+  ok(/once the page ink arrives/.test(await R(page, "msg").textContent()), `${name}: the status line says the strokes wait (${await R(page, "msg").textContent()})`);
+  ok(await R(page, "toolErase").isDisabled() && await R(page, "check").isDisabled(), `${name}: eraser and ☑ still greyed`);
+  ok(await isImage(page), `${name}: still the page image`);
+  await audit(s, `${name} pen, ink loading`);
+  await page.screenshot({ path: `${out}/${name}-pen-before-ink.png` });
+  const b2 = await canvasBox(page), ink0 = await dark(page, -350, 300), str0 = await dark(page, -250, 1000);
+  release(s, 1);
+  ok(await inkLanded(s), `${name}: the ink landed; eraser and ☑ unlocked`);
+  const b3 = await canvasBox(page);
+  ok(same(b2, b3), `${name}: the page does not move when the ink replaces the image (${show(b2)} -> ${show(b3)})`);
+  ok(!(await isImage(page)), `${name}: live ink on screen, not the image`);
+  const ink1 = await dark(page, -350, 300), str1 = await dark(page, -250, 1000);
+  ok(ink0 < 100 && ink1 < 100, `${name}: the page's stroke is in the same place in image and ink (${ink0 | 0}, ${ink1 | 0})`);
+  ok(Math.abs(str0 - str1) < 25, `${name}: the queued stroke looks the same after the ink landed (${str0 | 0}, ${str1 | 0})`);
+  const b = await save(s, k);
+  ok(b && b.status === 200 && b.body.base_hash === "a".repeat(64) && b.body.add.length === 1 && b.body.add[0].p.length >= 9,
+    `${name}: the queued stroke saved on top of the ink that landed (${b && JSON.stringify(b.body).slice(0, 70)}…)`);
+  ok(await savedDot(s), `${name}: shows Saved`);
+  ok(saves(s).length === k + 1, `${name}: saved once`);
+  await page.waitForTimeout(300);
+  ok(same(b3, await canvasBox(page)), `${name}: the page did not move after the save`);
+  await page.screenshot({ path: `${out}/${name}-pen-saved.png` });
+}
+
+// 2. the ink does not load: Retry; new strokes stay, also over a reload of the tab
+async function failedInkFlow(s, name) {
+  const { page } = s;
+  s.ctl.fail[2] = 1;
+  const next = R(page, "next");
+  await next.click();
+  const banner = R(page, "banner").filter({ hasText: /Page 2 ink did not load/ });
+  ok(await banner.waitFor({ timeout: 6000 }).then(() => true, () => false), `${name}: a dropped ink load says so (${await R(page, "banner").innerText().catch(() => "")})`);
+  ok(await until(s, () => isImage(page)), `${name}: the page image stays under the message`);
+  ok(await R(page, "retry").isVisible() && await pageNoIs(page, "2/2"), `${name}: Retry offered, counter says page 2`);
+  ok(await R(page, "toolErase").isDisabled(), `${name}: eraser still greyed`);
+  if (!(await pressed(page, "toolPen"))) await R(page, "toolPen").click();
+  const k = saves(s).length, b0 = await canvasBox(page);
+  await drawLine(page, 1100);
+  await page.waitForTimeout(1500);
+  ok(await dark(page, -250, 1100) < 80 && saves(s).length === k, `${name}: a stroke on the failed page is kept and not sent`);
+  await audit(s, `${name} ink load failed`);
+  await R(page, "prev").click();
+  await page.waitForTimeout(300);
+  ok(await pageNoIs(page, "2/2") && await R(page, "retry").isVisible() && await dark(page, -250, 1100) < 80, `${name}: turning the page away from unsaved strokes is refused, Retry stays`);
+  await R(page, "retry").click();
+  const b = await save(s, k);
+  ok(b && b.status === 200 && b.path.endsWith("/pages/2") && b.body.add.length === 1, `${name}: Retry loads the ink and saves the kept stroke`);
+  ok(await savedDot(s) && await R(page, "banner").isHidden(), `${name}: the message is gone, Saved`);
+  ok(same(b0, await canvasBox(page)), `${name}: message, Retry and ink never moved the page`);
+
+  // a tab closed (an iPad app dropped) while strokes wait
+  s.ctl.hold[1] = gate();
+  await open(s, "?page=1&edit=1");
+  await drawLine(page, 1200);
+  const k2 = saves(s).length;
+  await page.reload();
+  await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
+  await until(s, () => isImage(page));
+  ok(saves(s).length === k2 && await dark(page, -250, 1200) < 80, `${name}: strokes waiting for the ink are back after the tab was reloaded`);
+  release(s, 1);
+  const b2 = await save(s, k2);
+  ok(b2 && b2.status === 200 && b2.body.add.length === 1 && b2.body.base_hash !== "a".repeat(64), `${name}: and save once the ink lands`);
+  await savedDot(s);
+  await page.waitForTimeout(1300);
+  ok(saves(s).length === k2 + 1 && await page.evaluate(() => Object.keys(localStorage).filter((x) => x.startsWith("rmEdit.kept")).length) === 0,
+    `${name}: saved once, nothing kept behind`);
+
+  // the tablet wrote the page meanwhile: 409, reload, sent once more on the new page
+  s.ctl.conflict = true;
+  const k3 = saves(s).length;
+  await drawLine(page, 1260);
+  await until(s, () => saves(s).length >= k3 + 2);
+  const [a, c] = saves(s).slice(k3);
+  ok(a && a.status === 409 && c && c.status === 200 && c.body.base_hash !== a.body.base_hash && JSON.stringify(c.body.add) === JSON.stringify(a.body.add),
+    `${name}: a page changed on the tablet is reloaded and the stroke sent again`);
+  await savedDot(s);
+  await page.waitForTimeout(300);
+  ok(saves(s).length === k3 + 2, `${name}: exactly one resend`);
+  forgive(s, /409/, 2);
+}
+
+// a page longer than the tablet's (ink below its edge), and one with typed text
+async function longPageFlow(s, name) {
+  const { page } = s;
+  ok(await open(s, "?page=1&edit=1", 1, "nb-long"), `${name}: long page: the image shows`);
+  await page.waitForTimeout(300);
+  const b0 = await canvasBox(page), ratio = b0.height / b0.width;
+  ok(Math.abs(ratio - LONG / 1404) < 0.005, `${name}: long page: the canvas is as long as the PDF page (${show(b0)})`);
+  ok(await dark(page, -350, 2100) < 100, `${name}: long page: the ink below the tablet's edge shows in the image`);
+  const [x, y] = at(b0, -300, 1500);
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 90, y, { steps: 6 }); await page.mouse.up();
+  const k = saves(s).length;
+  release(s, 1);
+  await inkLanded(s);
+  ok(same(b0, await canvasBox(page)), `${name}: long page: box unchanged when the ink lands (${show(b0)} -> ${show(await canvasBox(page))})`);
+  ok(!(await isImage(page)) && await dark(page, -350, 2100) < 100 && await dark(page, -350, 300) < 100 && await dark(page, -270, 1500) < 100,
+    `${name}: long page: live ink in the same places, the new stroke too`);
+  const b = await save(s, k);
+  ok(b && Math.abs(b.body.add[0].p[1] - 1500) < 4 && Math.abs(b.body.add[0].p[0] + 300) < 4, `${name}: long page: saved where it was drawn (${b && b.body.add[0].p.slice(0, 2)})`);
+  await savedDot(s);
+  await page.screenshot({ path: `${out}/${name}-long.png` });
+  await goPage(s, 2);
+  await page.waitForTimeout(300);
+  ok(await isImage(page), `${name}: typed text: the page image stays once the ink landed (typed text is only in it)`);
+  await drawLine(page, 1000);
+  ok(await dark(page, -250, 1000) < 80 && await save(s, k + 1) && await savedDot(s), `${name}: typed text: a new stroke goes on top and saves`);
+  await page.waitForTimeout(300);
+  ok(await isImage(page), `${name}: typed text: still there after the save`);
+  await goPage(s, 1);
+  await goPage(s, 2);
+  await page.waitForTimeout(500);
+  ok(await isImage(page), `${name}: typed text: and after coming back to the page`);
+}
+
+// 3. ?edit=1 and Esc; read stays read
+async function editLinkFlow(s, name) {
+  const { page } = s;
+  await open(s, "?page=2&edit=1");
+  ok(await pressed(page, "toolPen") && await pageNoIs(page, "2/2"), `${name}: ?page=2&edit=1 opens page 2 with the pen picked`);
+  await inkLanded(s);
+  await page.keyboard.press("Escape");
+  ok(await pressed(page, "toolRead") && await R(page, "opts").isHidden(), `${name}: Esc goes back to read`);
+  ok(!page.url().includes("edit=1") && page.url().includes("page=2"), `${name}: edit=1 left the address, page=2 stays`);
+}
+
+// 4. the tools: options pill, three pens, highlighter, eraser, T, ☑, floating undo/redo
 async function toolsFlow(s, name, kind) {
   const { page } = s;
-  let k = s.log.filter(isSave).length;
-  const on = async (r) => (await page.locator(`[data-r="${r}"]`).getAttribute("class")).includes(" on");
-  // pen 1 again: its options
-  await page.locator('[data-r="toolPen"]').click();
-  await page.locator('[data-r="toolPen"]').click();
-  await page.locator('[data-r="opts"]').waitFor({ timeout: 3000 });
-  ok(await page.locator('[data-r="opts"] [data-colour]').count() === 5, `${name}: pen 1 options: 5 colours (black = your pen)`);
-  await audit(s, `${name} pen options`, '[data-r="opts"]');
+  let k = saves(s).length;
+  const opts = R(page, "opts");
+  await R(page, "toolPen").click();
+  await opts.waitFor({ timeout: 3000 });
+  await page.locator('[data-r="opts"] [data-kind="pen1"]').click();
+  ok(await page.locator('[data-r="opts"] [data-kind]').count() === 3 && await page.locator('[data-r="opts"] [data-size]').count() === 3
+    && await page.locator('[data-r="opts"] [data-colour]').count() === 5, `${name}: options pill: 3 pens, 3 sizes, 5 colours`);
+  if (kind !== "phone") {
+    const hb = await page.locator(".ink-ed header").boundingBox(), o = await opts.boundingBox();
+    ok(o.y >= hb.y + hb.height && o.y < hb.y + hb.height + 24, `${name}: the pill hangs right under the bar`);
+  }
+  await audit(s, `${name} pen options`);
   await page.locator('[data-r="opts"] [data-colour="green"]').click();
   await page.locator('[data-r="opts"] [data-size="bold"]').click();
-  await page.keyboard.press("Escape");
-  ok(await page.locator('[data-r="opts"]').isHidden(), `${name}: Escape closes the options`);
+  ok(await opts.isVisible() && /\bon\b/.test(await page.locator('[data-r="opts"] [data-colour="green"]').getAttribute("class")), `${name}: the pill stays open and marks the choice`);
   await drawLine(page, 1000);
-  let b = await lastSave(s, ++k);
-  ok(b && b.add[0].c === "green" && b.add[0].s === "bold" && !b.add[0].t, `${name}: pen 1 green bold saved as {c: green, s: bold} (${JSON.stringify(b && b.add[0] && { c: b.add[0].c, s: b.add[0].s })})`);
-  // back to "your pen", normal (so later steps write in Mike's pen)
-  await page.locator('[data-r="toolPen"]').click();
+  let b = await save(s, k++);
+  ok(b && b.body.add[0].c === "green" && b.body.add[0].s === "bold" && !b.body.add[0].t, `${name}: pen 1 green bold saved as {c: green, s: bold}`);
   await page.locator('[data-r="opts"] [data-colour="mine"]').click();
   await page.locator('[data-r="opts"] [data-size="normal"]').click();
-  await page.keyboard.press("Escape");
-  if (kind !== "phone") {
-    await page.locator('[data-r="pen2"]').click();
-    ok(await on("pen2") && !(await on("toolPen")), `${name}: pen 2 selected`);
-    await drawLine(page, 1100);
-    b = await lastSave(s, ++k);
-    ok(b && b.add[0].c === "blue" && !b.add[0].s, `${name}: pen 2 writes blue`);
-  }
-  await page.locator('[data-r="hl"]').click();
+  await page.locator('[data-r="opts"] [data-kind="pen2"]').click();
+  await drawLine(page, 1100);
+  b = await save(s, k++);
+  ok(b && b.body.add[0].c === "blue" && !b.body.add[0].s, `${name}: pen 2 writes blue`);
+  await R(page, "hl").click();
+  ok(await page.locator('[data-r="opts"] [data-kind]:visible').count() === 0 && await page.locator('[data-r="opts"] [data-colour]:visible').count() === 0
+    && await page.locator('[data-r="opts"] [data-size]:visible').count() === 3, `${name}: the highlighter's pill has sizes only`);
+  await audit(s, `${name} highlighter options`);
   await drawLine(page, 1200);
-  b = await lastSave(s, ++k);
-  ok(b && b.add[0].t === "highlighter" && !b.add[0].c, `${name}: highlighter saved as {t: highlighter}`);
+  b = await save(s, k++);
+  ok(b && b.body.add[0].t === "highlighter" && !b.body.add[0].c, `${name}: highlighter saved as {t: highlighter}`);
   await page.screenshot({ path: `${out}/${name}-pens.png` });
-  // undo the last save, then redo sends the same stroke again
-  await page.locator('[data-r="saved"]').filter({ hasText: "Saved ✓" }).waitFor({ state: "attached", timeout: 5000 });
-  const n0 = s.log.filter((x) => x.path.endsWith("/undo")).length;
-  await page.locator('[data-r="undo"]').click();
-  for (let i = 0; i < 40 && s.log.filter((x) => x.path.endsWith("/undo")).length === n0; i++) await page.waitForTimeout(100);
-  await page.locator('[data-r="msg"]').filter({ hasText: "Undone" }).waitFor({ state: "attached", timeout: 5000 });
-  if (kind === "phone") {
-    ok(await page.locator('[data-r="redo"]').isHidden(), `${name}: no redo button on the phone (two-finger tap / ⌘⇧Z elsewhere)`);
-  } else {
-    await page.locator('[data-r="redo"]').click();
-    const r = await lastSave(s, ++k);
-    ok(r && r.add[0].t === "highlighter" && JSON.stringify(r.add[0].p) === JSON.stringify(b.add[0].p), `${name}: redo saves the undone highlighter stroke again`);
+  // undo the save, redo sends the same stroke again
+  await savedDot(s);
+  ok(await R(page, "undo").isVisible(), `${name}: floating undo shown`);
+  const u0 = undos(s).length;
+  await R(page, "undo").click();
+  await until(s, () => undos(s).length > u0);
+  await R(page, "msg").filter({ hasText: "Undone" }).waitFor({ state: "attached", timeout: 5000 });
+  ok(undos(s).length === u0 + 1 && Number.isInteger(undos(s)[u0].body.edit_id), `${name}: undo after a save calls /undo with that edit`);
+  if (kind === "phone") ok(await R(page, "redo").isHidden(), `${name}: no redo button on the phone`);
+  else {
+    await R(page, "redo").click();
+    const r = await save(s, k++);
+    ok(r && r.body.add[0].t === "highlighter" && JSON.stringify(r.body.add[0].p) === JSON.stringify(b.body.add[0].p), `${name}: redo saves the undone stroke again`);
+    await savedDot(s);
   }
+  // eraser across the tablet stroke at y 300 only
+  await R(page, "toolErase").click();
+  ok(await opts.isHidden(), `${name}: no options pill with the eraser`);
+  const box = await canvasBox(page), [ex, ey] = at(box, -350, 270), [, ey2] = at(box, -350, 330);
+  await page.mouse.move(ex, ey); await page.mouse.down(); await page.mouse.move(ex, ey2, { steps: 8 }); await page.mouse.up();
+  b = await save(s, k++);
+  ok(b && JSON.stringify(b.body.erase) === '["1:10"]' && !b.body.add.length, `${name}: erase autosaved (${JSON.stringify(b && b.body.erase)})`);
+  await savedDot(s);
+  await R(page, "toolText").click();
+  await page.mouse.click(...at(await canvasBox(page), -400, 900));
+  await page.keyboard.type("buy milk");
+  await page.keyboard.press("Enter");
+  b = await save(s, k++);
+  ok(b && b.body.texts.length === 1 && b.body.texts[0].s === "buy milk", `${name}: typed text autosaved`);
+  await savedDot(s);
+  await R(page, "check").click();
+  await page.mouse.click(...at(await canvasBox(page), -600, 404));
+  b = await save(s, k++);
+  ok(b && b.body.add.length === 2, `${name}: ☑ tap autosaved an X (2 strokes)`);
+  await savedDot(s);
   if (kind === "mac") {
-    // hold E: erase while held, back to the highlighter after
+    await R(page, "hl").click();
     await page.keyboard.down("e");
-    ok(await on("toolErase"), `${name}: holding E selects the eraser`);
+    ok(await pressed(page, "toolErase"), `${name}: holding E selects the eraser`);
     await page.waitForTimeout(350);
     await page.keyboard.up("e");
-    ok(await on("hl") && !(await on("toolErase")), `${name}: letting go of E goes back to the highlighter`);
+    ok(await pressed(page, "hl") && !(await pressed(page, "toolErase")), `${name}: letting go of E goes back to the highlighter`);
     await page.keyboard.press("2");
-    ok(await on("pen2"), `${name}: key 2 picks pen 2`);
+    ok(await pressed(page, "toolPen") && /\bon\b/.test(await page.locator('[data-kind="pen2"]').getAttribute("class")), `${name}: key 2 picks pen 2`);
     await page.keyboard.press("1");
-    ok(await on("toolPen"), `${name}: key 1 picks pen 1`);
+    ok(/\bon\b/.test(await page.locator('[data-kind="pen1"]').getAttribute("class")), `${name}: key 1 picks pen 1`);
+    const u1 = undos(s).length;
+    await page.keyboard.press("Meta+z");
+    ok(await until(s, () => undos(s).length === u1 + 1), `${name}: ⌘Z undoes`);
+    await R(page, "msg").filter({ hasText: "Undone" }).waitFor({ state: "attached", timeout: 5000 });
   }
-  if (kind === "ipad") {
-    // two-finger tap = undo (synthetic touch pointers on the canvas)
-    await page.locator('[data-r="toolPen"]').click();
-    await drawLine(page, 1300);
-    await waitSaves(s, ++k);
-    await page.locator('[data-r="saved"]').filter({ hasText: "Saved ✓" }).waitFor({ state: "attached", timeout: 5000 });
-    const u0 = s.log.filter((x) => x.path.endsWith("/undo")).length;
-    await page.evaluate(() => {
-      const el = document.querySelector('[data-r="live"]'), r = el.getBoundingClientRect();
-      const ev = (type, id, x) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", isPrimary: id === 41, bubbles: true, cancelable: true, clientX: r.left + x, clientY: r.top + 200 }));
-      ev("pointerdown", 41, 200); ev("pointerdown", 42, 260); ev("pointerup", 41, 200); ev("pointerup", 42, 260);
-    });
-    for (let i = 0; i < 40 && s.log.filter((x) => x.path.endsWith("/undo")).length === u0; i++) await page.waitForTimeout(100);
-    ok(s.log.filter((x) => x.path.endsWith("/undo")).length === u0 + 1, `${name}: two-finger tap undoes`);
-    await page.locator('[data-r="msg"]').filter({ hasText: "Undone" }).waitFor({ state: "attached", timeout: 5000 });
-    // drag the tool pill to the left edge: a vertical strip; back to the top: a pill again
-    const tb = await page.locator('[data-r="tools"]').boundingBox();
-    await page.mouse.move(tb.x + 2, tb.y + tb.height / 2); await page.mouse.down();
-    await page.mouse.move(40, 500, { steps: 6 }); await page.mouse.up();
-    ok((await page.locator(".ink-ed").getAttribute("class")).includes("dock-l"), `${name}: tool pill docks to the left edge`);
-    await audit(s, `${name} docked left`);
-    const tb2 = await page.locator('[data-r="tools"]').boundingBox();
-    ok(tb2.height > tb2.width, `${name}: docked pill is vertical (${Math.round(tb2.width)}x${Math.round(tb2.height)})`);
-    await page.mouse.move(tb2.x + tb2.width / 2, tb2.y + 2); await page.mouse.down();
-    await page.mouse.move(420, 30, { steps: 6 }); await page.mouse.up();
-    ok(!(await page.locator(".ink-ed").getAttribute("class")).includes("dock-"), `${name}: dragged back to the top: undocked`);
+  await R(page, "toolPen").click();
+  await audit(s, `${name} tools after use`);
+}
+
+// 5. the bar: sidebar, Tags, ⋯ (zoom, downloads)
+async function barFlow(s, name, kind) {
+  const { page } = s;
+  await open(s, "?page=1");
+  await inkLanded(s);
+  if (!(await pressed(page, "side"))) await R(page, "side").click();
+  ok(await R(page, "strip").isVisible(), `${name}: ▯ shows the filmstrip`);
+  const thumbs = await until(s, () => page.evaluate(() => {
+    const st = document.querySelector('[data-r="strip"]').getBoundingClientRect();
+    return [...document.querySelectorAll('[data-r="strip"] a img')].filter((i) => {
+      const r = i.getBoundingClientRect();
+      return r.bottom > st.top && r.top < st.bottom && i.complete && i.naturalWidth > 0;
+    }).length;
+  }), 6000);
+  ok(thumbs > 0, `${name}: thumbnails in view loaded (${thumbs})`);
+  await audit(s, `${name} filmstrip`);
+  await R(page, "toolPen").click();
+  await audit(s, `${name} filmstrip and pen options`);
+  await R(page, "toolRead").click();
+  await page.locator('[data-r="strip"] a[data-n="2"]').click();
+  ok(await pageNoIs(page, "2/2") && page.url().includes("page=2"), `${name}: a thumbnail opens its page`);
+  await page.locator('[data-r="strip"] a[data-n="1"]').click();
+  await pageNoIs(page, "1/2");
+  const w1 = await R(page, "wrap").evaluate((e) => e.clientWidth);
+  await R(page, "side").click();
+  const w0 = await R(page, "wrap").evaluate((e) => e.clientWidth);
+  ok(await R(page, "strip").isHidden() && w0 >= w1 + 80, `${name}: ▯ hides it, the page area gets the room (${w1} -> ${w0}px)`);
+  // Tags
+  await inkLanded(s);
+  await R(page, "toolPen").click();
+  await page.getByRole("button", { name: "Tags", exact: true }).click();
+  const panel = page.locator('[data-testid="tag-panel"]');
+  await panel.waitFor({ timeout: 3000 });
+  ok(await panel.getByText("plans").count() > 0 && await panel.getByText(/Page 2: todo/).count() === 1, `${name}: Tags shows the notebook's tags and the tagged pages`);
+  await audit(s, `${name} tags`, '[data-testid="tag-panel"]');
+  ok(await panel.evaluate((p) => [...p.querySelectorAll("button, input")].every((e) => {
+    const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit && p.contains(hit);
+  })), `${name}: nothing covers the Tags panel`);
+  const pb = await panel.boundingBox(), vp = page.viewportSize();
+  ok(pb.x >= 0 && pb.x + pb.width <= vp.width && pb.y + pb.height <= vp.height, `${name}: the Tags panel fits the window`);
+  let from = s.log.length;
+  await panel.getByLabel("Add a tag to page 1").fill("e2");  // letters that are tool keys too (e = eraser, 2 = pen 2)
+  await page.keyboard.press("Enter");
+  let op = await waitOp(s, from, /\/tags$/);
+  ok(op && op.body.page_id === "p1" && op.body.add[0] === "e2" && await pressed(page, "toolPen"), `${name}: a page tag is added, typing picks no tool`);
+  await panel.getByLabel("Remove tag e2").waitFor({ timeout: 3000 });
+  from = s.log.length;
+  await panel.getByLabel("Remove tag plans").click();
+  op = await waitOp(s, from, /\/tags$/);
+  ok(op && !op.body.page_id && op.body.remove[0] === "plans", `${name}: a notebook tag is removed`);
+  await page.keyboard.press("Escape");
+  ok(await until(s, async () => (await panel.count()) === 0) && await pressed(page, "toolPen"), `${name}: Escape closes Tags and keeps the pen`);
+  // ⋯
+  const before = await canvasBox(page);
+  await menu(page, "zoom");
+  await page.waitForTimeout(250);
+  const zoomed = await canvasBox(page);
+  ok(kind === "mac" ? zoomed.width >= before.width : zoomed.width > before.width, `${name}: zoom makes the page bigger (${before.width | 0} -> ${zoomed.width | 0}px)`);
+  if (kind === "mac") ok(zoomed.width <= await R(page, "wrap").evaluate((w) => w.clientWidth), `${name}: the zoomed page fits the window width`);
+  await audit(s, `${name} zoomed`);
+  await menu(page, "zoom");
+  await page.waitForTimeout(250);
+  ok(Math.abs((await canvasBox(page)).width - before.width) < 2, `${name}: zoom again returns to the normal size`);
+  for (const [act, ext] of [["dl-pdf", ".pdf"], ["dl-rmdoc", ".rmdoc"]]) {
+    const dl = page.waitForEvent("download", { timeout: 5000 }).catch(() => null);
+    await menu(page, act);
+    const d = await dl;
+    ok(d && d.suggestedFilename() === "inbox" + ext, `${name}: ⋯ downloads inbox${ext}`);
   }
-  if (!(await on("toolPen"))) await page.locator('[data-r="toolPen"]').click();
-  if (await page.locator('[data-r="opts"]').isVisible()) await page.keyboard.press("Escape");
-  ok(await page.locator('[data-r="opts"]').isHidden(), `${name}: no options left open`);
-  await audit(s, `${name} toolbar after pens`);
+}
+async function backFlow(s, name) {
+  const { page } = s;
+  await R(page, "done").click();
+  ok(await until(s, async () => (await page.locator(".ink-ed").count()) === 0 && page.url().endsWith("/documents/f-nb")), `${name}: ‹ goes back to the folder (${page.url()})`);
+  ok(await page.getByText("Ideas").count() > 0, `${name}: the folder lists its notebooks`);
+  await open(s, "?page=1", 0, "nb-top");
+  await inkLanded(s);
+  const sub = (await R(page, "sub").textContent()).trim();
+  ok(/^page 1 of \d+$/.test(sub), `${name}: a notebook in no folder shows just its page (${sub})`);
+  await R(page, "done").click();
+  ok(await until(s, async () => (await page.locator(".ink-ed").count()) === 0 && page.url().endsWith("/documents")), `${name}: ‹ goes back to My Files (${page.url()})`);
+}
+
+// 6. iPad: real touch and Pencil input
+async function ipadFlow(s, name) {
+  const { page } = s, cdp = await s.ctx.newCDPSession(page);
+  const touch = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  const drag = async (from, to, steps = 6) => {
+    await touch("touchStart", [from]);
+    for (let i = 1; i <= steps; i++) await touch("touchMove", [[from[0] + (to[0] - from[0]) * i / steps, from[1] + (to[1] - from[1]) * i / steps]]);
+    await touch("touchEnd", []);
+    await page.waitForTimeout(450);  // two gestures, not one
+  };
+  const tapN = async (n) => { await touch("touchStart", Array.from({ length: n }, (_, i) => [300 + i * 70, 600])); await touch("touchEnd", []); await page.waitForTimeout(450); };
+  const pen = (type, x, y) => cdp.send("Input.dispatchMouseEvent", { type, x, y, pointerType: "pen", button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, force: 0.5 });
+  const penLine = async (y, during) => {
+    const [x0, y0] = at(await canvasBox(page), -300, y);
+    await pen("mousePressed", x0, y0);
+    for (let i = 1; i <= 8; i++) { await pen("mouseMoved", x0 + i * 14, y0); if (i === 4 && during) await during(); }
+    await pen("mouseReleased", x0 + 112, y0);
+  };
+  await open(s, "?page=1");
+  await inkLanded(s);
+  // the eraser was the last tool, then read: the Pencil still writes
+  await R(page, "toolErase").click();
+  await R(page, "toolRead").click();
+  let k = saves(s).length;
+  const b0 = await canvasBox(page);
+  await penLine(300);  // along the tablet's stroke: an eraser would take it
+  let b = await save(s, k);
+  ok(b && b.body.add.length === 1 && b.body.erase.length === 0, `${name}: the Pencil writes in read, also when the eraser was the last tool (${b && JSON.stringify({ add: b.body.add.length, erase: b.body.erase })})`);
+  ok(await pressed(page, "toolPen") && same(b0, await canvasBox(page)), `${name}: the pen is picked and the page did not move under it`);
+  await savedDot(s);
+  // a palm while writing
+  k = saves(s).length;
+  const u0 = undos(s).length, y0 = await R(page, "wrap").evaluate((w) => w.scrollTop);
+  await penLine(1000, async () => { await touch("touchStart", [[600, 900]]); await touch("touchMove", [[610, 700]]); await touch("touchEnd", []); });
+  b = await save(s, k);
+  ok(b && b.body.add.length === 1 && b.body.add[0].p.length >= 21 && undos(s).length === u0 && await pageNoIs(page, "1/2")
+    && await R(page, "wrap").evaluate((w) => w.scrollTop) === y0, `${name}: a palm during a stroke does nothing (${b && b.body.add[0].p.length / 3} points)`);
+  await savedDot(s);
+  await page.waitForTimeout(500);
+  // a finger never draws; two-finger tap undoes, three redoes
+  k = saves(s).length;
+  const n0 = s.log.length;
+  await drag([400, 700], [405, 500]);
+  await page.waitForTimeout(1300);
+  ok(s.log.length === n0 && await pressed(page, "toolPen"), `${name}: a finger with the pen picked draws nothing`);
+  await tapN(2);
+  ok(await until(s, () => undos(s).length === u0 + 1), `${name}: two-finger tap undoes`);
+  await R(page, "msg").filter({ hasText: "Undone" }).waitFor({ state: "attached", timeout: 5000 });
+  await tapN(3);
+  b = await save(s, k);
+  ok(b && b.body.add.length === 1, `${name}: three-finger tap redoes`);
+  await savedDot(s);
+  // swipes page, with the pen and in read
+  await drag([700, 600], [250, 610]);
+  ok(await pageNoIs(page, "2/2"), `${name}: a swipe left turns to page 2`);
+  await R(page, "toolRead").click();
+  await drag([250, 600], [700, 610]);
+  ok(await pageNoIs(page, "1/2"), `${name}: a swipe right goes back, also in read`);
+  await inkLanded(s);
+  // a tap hides the bars, another brings them back
+  const p0 = await canvasBox(page), hb = await page.locator(".ink-ed header").boundingBox();
+  ok(p0.y >= hb.y + hb.height, `${name}: the page starts below the bar`);
+  await tapN(1);
+  ok(await page.locator(".ink-ed header").isHidden() && await R(page, "status").isHidden() && await R(page, "hist").isHidden(), `${name}: a tap leaves the page alone on screen`);
+  const pb = await canvasBox(page);
+  ok(Math.abs(pb.width - p0.width) < 1, `${name}: hiding the bars does not resize the page`);
+  await page.screenshot({ path: `${out}/${name}-bare.png` });
+  await tapN(1);
+  ok(await page.locator(".ink-ed header").isVisible(), `${name}: another tap brings the bars back`);
+  ok(same(p0, await canvasBox(page), 1.5), `${name}: and the page is where it was (${show(p0)} -> ${show(await canvasBox(page))})`);
+  // pinch, then one finger scrolls
+  await touch("touchStart", [[350, 600], [450, 600]]);
+  for (let i = 1; i <= 8; i++) { await touch("touchMove", [[350 - i * 12, 600], [450 + i * 12, 600]]); await page.waitForTimeout(30); }
+  await touch("touchEnd", []);
+  await page.waitForTimeout(500);
+  const z = await canvasBox(page);
+  ok(z.width > p0.width * 1.4, `${name}: a pinch zooms in (${p0.width | 0} -> ${z.width | 0}px)`);
+  await audit(s, `${name} pinched`);
+  await page.waitForTimeout(400);
+  const t0 = await R(page, "wrap").evaluate((w) => [w.scrollLeft, w.scrollTop]);
+  await drag([400, 800], [300, 500]);
+  const t1 = await R(page, "wrap").evaluate((w) => [w.scrollLeft, w.scrollTop]);
+  ok(t1[1] - t0[1] > 200 && t1[0] - t0[0] > 60 && await pageNoIs(page, "1/2"), `${name}: one finger scrolls the zoomed page (${t0.map(Math.round)} -> ${t1.map(Math.round)})`);
+  await touch("touchStart", [[250, 600], [650, 600]]);
+  for (let i = 1; i <= 8; i++) { await touch("touchMove", [[250 + i * 22, 600], [650 - i * 22, 600]]); await page.waitForTimeout(30); }
+  await touch("touchEnd", []);
+  await page.waitForTimeout(500);
+  ok(Math.abs((await canvasBox(page)).width - p0.width) < 2, `${name}: pinched back to the page width`);
+  // ☑ and T with a finger
+  await R(page, "check").click();
+  k = saves(s).length;
+  let q = at(await canvasBox(page), -600, 404);
+  await touch("touchStart", [q]); await touch("touchEnd", []);
+  b = await save(s, k);
+  ok(b && b.body.add.length === 2, `${name}: ☑ with a finger tap puts an X`);
+  await savedDot(s);
+  q = at(await canvasBox(page), -400, 404);
+  await drag(q, [q[0] + 300, q[1] + 4]);
+  b = await save(s, k + 1);
+  ok(b && b.body.add.length === 1 && await pageNoIs(page, "1/2"), `${name}: ☑ with a finger swipe strikes the task, no page turn`);
+  await savedDot(s);
+  await R(page, "toolText").click();
+  q = at(await canvasBox(page), -400, 1100);
+  await touch("touchStart", [q]); await touch("touchEnd", []);
+  ok(await until(s, () => R(page, "textBox").isVisible(), 2000), `${name}: T with a finger tap opens the text field`);
+  await page.keyboard.type("call Sam"); await page.keyboard.press("Enter");
+  b = await save(s, k + 2);
+  ok(b && b.body.texts.length === 1, `${name}: and saves the typed ink`);
+  await savedDot(s);
+  await cdp.detach();
 }
 
 // 7. pages: add (+ Undo), remove with/without asking, Removed pages -> Restore
 async function pagesFlow(s, name, mac) {
   const { page } = s;
+  await goPage(s, 1);
   ok(await page.locator('[data-r="pageBtn"]').isVisible(), `${name}: Page menu button shown`);
   let from = s.log.length;
   await menu(page, "add-after");
@@ -431,6 +837,8 @@ async function pagesFlow(s, name, mac) {
   await page.locator('[data-r="dialog"]').filter({ hasText: "2 strokes" }).waitFor({ timeout: 5000 });
   ok(s.log.length === from, `${name}: nothing removed before confirming`);
   await audit(s, `${name} confirm`, '[data-r="dialog"]');
+  ok(await page.evaluate(() => { const o = document.querySelector('.ink-ed [data-r="opts"]'), b = o.getBoundingClientRect();
+    return !b.width || !o.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), `${name}: the options pill is behind the open dialog`);
   await page.locator('[data-r="dlgOk"]').click();
   op = await waitOp(s, from, /\/remove$/);
   ok(op && op.body.page_id === "p1", `${name}: Remove → remove p1`);
@@ -493,22 +901,44 @@ async function pagesFlow(s, name, mac) {
   ok(await pageNoIs(page, "/4"), `${name}: 4 pages again`);
   ok(await page.locator('[data-r="selbar"]').isHidden(), `${name}: selection cleared`);
 }
-// phones and iPads read in the full-screen reader, which opens on the page alone
+
+// The connection home drops (2026-12-27): a page whose ink does not load ends in a clear message with
+// Retry, not "Loading…" forever. A failed background poll shows no error banner.
+async function netFlow(s, name) {
+  const { page } = s;
+  const [cur, count] = (await R(page, "pageNo").textContent()).split("/").map(Number);
+  const dir = cur < count ? "next" : "prev", to = cur < count ? cur + 1 : cur - 1;
+  s.ctl.fail[to] = 1;
+  const btn = R(page, dir);  // the phone pages with the arrows by the title (back/fwd)
+  await ((await btn.isVisible()) ? btn : R(page, dir === "next" ? "fwd" : "back")).click();
+  const msg = R(page, "banner").filter({ hasText: new RegExp(`Page ${to} ink did not load`) });
+  ok(await msg.waitFor({ timeout: 5000 }).then(() => true, () => false), `${name}: a dropped load says so (${await R(page, "banner").innerText().catch(() => "")})`);
+  ok(await pageNoIs(page, `${to}/${count}`) && await until(s, () => isImage(page)), `${name}: page ${to} shows its image meanwhile`);
+  await audit(s, name + " load failed");
+  await R(page, "retry").click();
+  ok(await inkLanded(s) && await R(page, "banner").isHidden(), `${name}: Retry loads the ink and clears the message`);
+}
+async function passcodePollCheck(s, name) {
+  const { page } = s;
+  await page.route("**/ui/api/passcode/resets", (r) => r.abort("internetdisconnected"), { times: 1 });
+  await page.waitForTimeout(5600);  // one poll round fails
+  ok(await page.locator(".alert-danger").count() === 0 && await page.getByText("Failed to fetch").count() === 0,
+    `${name}: a failed background poll shows no "Failed to fetch" banner`);
+}
+
+// the phone reads in the full-screen reader, which opens on the page alone
 async function showBars(page) {
   const r = page.locator('[data-testid="mobile-reader"]');
   if (!(await r.count()) || (await r.getAttribute("data-bars")) === "shown") return;
   await page.locator('[data-testid="page-area"]').click();
   await page.locator('[data-bars="shown"]').waitFor({ timeout: 3000 });
 }
-async function readerFlow(s, name, touch) {
+
+async function readerFlow(s, name) {
   const { page } = s;
   const reader = page.locator('[data-testid="mobile-reader"]');
   await page.locator(".react-pdf__Page canvas").first().waitFor({ timeout: 15000 });
-  if (!touch) {
-    ok(await reader.count() === 0, `${name}: desktop viewer, not the touch reader`);
-    return;
-  }
-  ok(await reader.count() === 1, `${name}: full-screen reader`);
+  ok(await reader.count() === 1 && await page.locator(".ink-ed").count() === 0, `${name}: the clean full-screen reader`);
   ok(await reader.getAttribute("data-bars") === "hidden" && await page.locator('[data-testid="reader-top"]').count() === 0,
     `${name}: reader opens on the page alone, no bars`);
   const vw = page.viewportSize();
@@ -526,117 +956,116 @@ async function readerFlow(s, name, touch) {
   await audit(s, name + " reader bars", '[data-testid="reader-top"]');
   const t0 = Date.now();
   await page.locator('[data-bars="hidden"]').waitFor({ timeout: 8000 });
-  const hid = Date.now() - t0;
-  ok(hid > 2500, `${name}: the bars hide by themselves after a few seconds (${hid} ms)`);
+  ok(Date.now() - t0 > 2500, `${name}: the bars hide by themselves after a few seconds (${Date.now() - t0} ms)`);
   await showBars(page);
 }
-async function canvasBox(page) { return page.locator('[data-r="live"]').boundingBox(); }
-// page units (x -702..702, y 0..1872) to screen
-const at = (box, x, y) => [box.x + (x + 702) * box.width / 1404, box.y + y * box.height / 1872];
+
+// PDFs and notebooks outside inbox/Work: the plain viewer, nothing to write with
+async function readOnlyFlow(s, name) {
+  const { page } = s;
+  for (const [id, what] of [["pdf-ai", "a PDF"], ["nb-ideas", "Notebooks / Ideas"]]) {
+    await page.goto(`${base}/documents/${id}?page=1&edit=1`);
+    await page.locator(".react-pdf__Page canvas").first().waitFor({ timeout: 15000 });
+    await showBars(page);
+    ok(await page.locator(".ink-ed").count() === 0 && await page.getByLabel("Write on this page").count() === 0 && await page.locator('[data-r="toolPen"]').count() === 0,
+      `${name}: ${what} opens in the plain viewer, no tools`);
+  }
+}
+
+// the home-screen app: what Safari reads when it is added
+async function installFlow(s) {
+  const get = async (p) => { const r = await fetch(base + p); return { r, type: r.headers.get("content-type") || "", buf: Buffer.from(await r.arrayBuffer()) }; };
+  const png = (b) => (b.subarray(1, 4).toString() === "PNG" ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20), alpha: b[25] === 4 || b[25] === 6 || b.includes("tRNS") } : null);
+  const html = (await get("/documents")).buf.toString();
+  const meta = (n) => (html.match(new RegExp(`<meta name="${n}" content="([^"]*)"`)) || [])[1] || "";
+  ok(/viewport-fit=cover/.test(meta("viewport")) && /width=device-width/.test(meta("viewport")), "install: viewport-fit=cover");
+  ok(meta("apple-mobile-web-app-capable") === "yes" && /^#[0-9a-f]{6}$/i.test(meta("theme-color")), `install: standalone on iOS, theme colour ${meta("theme-color")}`);
+  const touch = (html.match(/<link rel="apple-touch-icon"[^>]*href="([^"]+)"/) || [])[1], man = (html.match(/<link rel="manifest" href="([^"]+)"/) || [])[1];
+  ok(touch && man, `install: the page links ${man} and ${touch}`);
+  const ic = await get(touch), p = png(ic.buf);
+  ok(/image\/png/.test(ic.type) && p && p.w === 180 && p.h === 180 && !p.alpha, `install: apple-touch-icon is an opaque 180x180 PNG (${ic.type} ${JSON.stringify(p)})`);
+  const m = await get(man);
+  ok(/^application\/(manifest\+)?json/.test(m.type), `install: manifest served as ${m.type}`);
+  let j = {};
+  try { j = JSON.parse(m.buf.toString()); } catch (e) { /* checked below */ }
+  ok(j.display === "standalone" && j.start_url === "/documents" && j.scope === "/" && j.name && j.short_name && /^#/.test(j.background_color || "") && /^#/.test(j.theme_color || ""),
+    `install: manifest opens /documents standalone (${j.name})`);
+  for (const i of j.icons || []) {
+    const f = await get(i.src), q = png(f.buf);
+    ok(/image\/png/.test(f.type) && q && `${q.w}x${q.h}` === i.sizes, `install: ${i.src} is ${i.sizes}${i.purpose ? " " + i.purpose : ""}`);
+  }
+  ok((j.icons || []).some((i) => i.sizes === "192x192") && (j.icons || []).some((i) => i.sizes === "512x512") && (j.icons || []).some((i) => i.purpose === "maskable"), "install: 192, 512 and maskable icons");
+  // the browser's own parser finds nothing to complain about
+  const cdp = await s.ctx.newCDPSession(s.page);
+  await s.page.goto(`${base}/documents`);
+  const a = await cdp.send("Page.getAppManifest");
+  ok(a.url.endsWith(man) && a.errors.length === 0, `install: Chromium parses the manifest without errors ${JSON.stringify(a.errors)}`);
+}
+
+async function liveRun(s, name, phone) {
+  const { page } = s, n = process.env.PAGE || "1";
+  s.ctl.hold[n] = gate();
+  await page.goto(`${base}/documents/${process.env.DOC}?page=${n}`);
+  if (phone) { release(s, n); await readerFlow(s, name); await page.getByLabel("Write on this page").first().click(); }
+  else {
+    await page.locator(".ink-ed.unified").waitFor({ timeout: 20000 });
+    await R(page, "pageNo").filter({ hasText: "/" }).waitFor({ state: "attached", timeout: 20000 });
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/${name}-live-image.png` });
+    const b0 = await canvasBox(page);
+    release(s, n);
+    ok(await until(s, async () => !(await R(page, "toolErase").isDisabled()), 20000), `${name}: the ink landed`);
+    ok(same(b0, await canvasBox(page)), `${name}: the page did not move`);
+  }
+  await R(page, "msg").filter({ hasText: /strokes/ }).waitFor({ state: "attached", timeout: 20000 });
+  await page.screenshot({ path: `${out}/${name}-live-ink.png` });
+  await audit(s, `${name} live`);
+}
 
 async function run(name, ctxOpts, phone) {
   const s = await session(name, ctxOpts);
-  const { page } = s;
-  const doc = live ? process.env.DOC : "nb-inbox";
-  // a PDF and a notebook outside inbox/Work: no Write button
-  if (!live) {
-    await page.goto(`${base}/documents/pdf-ai?page=1`);
-    await page.waitForTimeout(1500);
-    await showBars(page);
-    ok(await page.getByLabel("Write on this page").count() === 0, `${name}: no Write button on a PDF`);
-    await page.goto(`${base}/documents/nb-ideas?page=1`);
-    await page.waitForTimeout(1500);
-    await showBars(page);
-    ok(await page.getByLabel("Write on this page").count() === 0, `${name}: no Write button on Notebooks / Ideas`);
-  }
-  await page.goto(`${base}/documents/${doc}?page=1`);
-  if (name === "mac") await passcodePollCheck(s, name);
-  await readerFlow(s, name, phone || ctxOpts.hasTouch || (ctxOpts.viewport && ctxOpts.viewport.width < 768));
-  await page.getByLabel("Write on this page").first().click({ timeout: 15000 });
-  await page.locator('[data-testid="ink-editor"] [data-r="msg"]').filter({ hasText: /strokes/ }).waitFor({ state: "attached", timeout: 15000 });
-  ok(page.url().includes("edit=1"), `${name}: ?edit=1 in the address`);
-  ok(await page.locator('[data-r="save"]').count() === 0 && await page.getByText("Save", { exact: true }).count() === 0, `${name}: no Save button`);
-  const mode = await page.locator(".ink-ed").getAttribute("class");
-  ok(mode.includes(phone ? "phone" : ctxOpts.hasTouch ? "ipad" : "mac"), `${name}: layout ${mode}`);
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  ok(wide <= 1, `${name}: no sideways scroll (${wide}px)`);
-  await page.screenshot({ path: `${out}/${name}-open.png` });
-  // filmstrip (Mac): the thumbnails in view show a picture within a few seconds, and far-away
-  // ones are not all fetched at once
-  if (!phone && !ctxOpts.hasTouch) {
-    const t0 = Date.now();
-    let shown = 0;
-    for (; Date.now() - t0 < 6000; await page.waitForTimeout(200)) {
-      shown = await page.evaluate(() => {
-        const st = document.querySelector('[data-r="strip"]').getBoundingClientRect();
-        return [...document.querySelectorAll('[data-r="strip"] a img')].filter((i) => {
-          const r = i.getBoundingClientRect();
-          return r.bottom > st.top && r.top < st.bottom && i.complete && i.naturalWidth > 0;
-        }).length;
-      });
-      if (shown) break;
+  const { page } = s, kind = phone ? "phone" : ctxOpts.hasTouch ? "ipad" : "mac";
+  try {
+    if (live) { await liveRun(s, name, phone); return s.errors; }
+    if (name === "mac") await installFlow(s);
+    await readOnlyFlow(s, name);
+    s.log.length = 0;
+    if (phone) {
+      await page.goto(`${base}/documents/nb-inbox?page=1`);
+      await readerFlow(s, name);
+      await page.getByLabel("Write on this page").first().click({ timeout: 15000 });
+      await inkLanded(s);
+      ok(page.url().includes("edit=1") && (await page.locator(".ink-ed").getAttribute("class")).includes("phone"), `${name}: Write opens the phone's editor, ?edit=1`);
+      const d = await R(page, "tools").boundingBox();
+      ok(d.y > page.viewportSize().height * 0.75, `${name}: the tools are in a dock at the bottom`);
+      await audit(s, `${name} editor`);
+      await toolsFlow(s, name, kind);
+      await pagesFlow(s, name, false);
+      await netFlow(s, name);
+      const pdfAgain = page.waitForRequest((r) => /\/ui\/api\/documents\/nb-inbox\?v=1/.test(r.url()), { timeout: 8000 }).then(() => true, () => false);
+      await R(page, "done").click();
+      ok(await until(s, async () => (await page.locator(".ink-ed").count()) === 0) && !page.url().includes("edit=1"), `${name}: Done goes back to the reader, ?edit=1 cleared`);
+      ok(await pdfAgain, `${name}: the reader fetched the PDF again`);
+      return s.errors;
     }
-    ok(shown > 0, `${name}: thumbnails in view loaded (${shown} in ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-    const asked = await page.evaluate(() => [...document.querySelectorAll('[data-r="strip"] a img')].map((i) => !!i.getAttribute("src")));
-    ok(asked.length <= 12 || asked.filter(Boolean).length < asked.length, `${name}: thumbnails load as they come into view (${asked.filter(Boolean).length}/${asked.length} requested)`);
-  }
-  await audit(s, `${name} editor`);
-  await zoomCheck(s, name, !phone && !ctxOpts.hasTouch);
-  if (live) { await s.browser.close(); return s.errors; }
-
-  let box = await canvasBox(page);
-  // 1. a pen stroke: saves by itself about a second after the pen lifts
-  const [x0, y0] = at(box, -300, 700);
-  await page.mouse.move(x0, y0); await page.mouse.down();
-  for (let i = 1; i <= 10; i++) await page.mouse.move(x0 + i * 12, y0 + Math.sin(i) * 6);
-  await page.mouse.up();
-  ok(s.log.length === 0, `${name}: nothing sent while the pen just lifted`);
-  let saves = await waitSaves(s, 1);
-  ok(saves.length === 1 && saves[0].body.add.length === 1 && saves[0].body.add[0].p.length >= 9 && saves[0].body.base_hash === "a".repeat(64),
-    `${name}: stroke autosaved (${JSON.stringify(saves[0] && saves[0].body).slice(0, 80)}…)`);
-  await page.locator('[data-r="saved"]').filter({ hasText: "Saved ✓" }).waitFor({ timeout: 5000 });
-  ok(true, `${name}: shows Saved`);
-  // 2. undo after the save: the undo route with that save's id
-  await page.locator('[data-r="undo"]').click();
-  for (let i = 0; i < 40 && !s.log.some((x) => x.path.endsWith("/undo")); i++) await page.waitForTimeout(100);
-  const u = s.log.find((x) => x.path.endsWith("/undo"));
-  ok(u && u.body.edit_id === 1, `${name}: undo after save calls /undo with edit 1`);
-  await page.locator('[data-r="msg"]').filter({ hasText: "Undone" }).waitFor({ state: "attached", timeout: 5000 });
-  // 3. erase a tablet stroke by dragging across it
-  await page.locator('[data-r="toolErase"]').click();
-  box = await canvasBox(page);
-  const [ex, ey] = at(box, -350, 270), [, ey2] = at(box, -350, 330);  // across the stroke at y 300 only
-  await page.mouse.move(ex, ey); await page.mouse.down(); await page.mouse.move(ex, ey2, { steps: 8 }); await page.mouse.up();
-  saves = await waitSaves(s, 2);
-  ok(saves[1] && JSON.stringify(saves[1].body.erase) === '["1:10"]', `${name}: erase autosaved (${JSON.stringify(saves[1] && saves[1].body.erase)})`);
-  // 4. type to ink
-  await page.locator('[data-r="toolText"]').click();
-  const [tx, ty] = at(box, -400, 900);
-  await page.mouse.click(tx, ty);
-  await page.keyboard.type("buy milk");
-  await page.keyboard.press("Enter");
-  saves = await waitSaves(s, 3);
-  ok(saves[2] && saves[2].body.texts.length === 1 && saves[2].body.texts[0].s === "buy milk", `${name}: typed text autosaved`);
-  // 5. ☑ (phone): a tap puts an X
-  if (phone) {
-    await page.locator('[data-r="check"]').click();
-    const [cx, cy] = at(box, -600, 404);
-    await page.mouse.click(cx, cy);
-    saves = await waitSaves(s, 4);
-    ok(saves[3] && saves[3].body.add.length === 2, `${name}: ☑ tap autosaved an X (2 strokes)`);
-  }
-  await page.screenshot({ path: `${out}/${name}-edited.png` });
-  await toolsFlow(s, name, phone ? "phone" : ctxOpts.hasTouch ? "ipad" : "mac");
-  await pagesFlow(s, name, !phone && !ctxOpts.hasTouch);
-  await netFlow(s, name);
-  // 6. Done: back to the viewer, which loads the PDF again
-  const pdfAgain = page.waitForRequest((r) => /\/ui\/api\/documents\/nb-inbox\?v=1/.test(r.url()), { timeout: 8000 }).then(() => true, () => false);
-  await page.locator('[data-r="done"]').click();
-  ok(await page.locator('[data-testid="ink-editor"]').count() === 0 || await page.locator(".ink-ed").count() === 0, `${name}: Done closes the editor`);
-  ok(!page.url().includes("edit=1"), `${name}: ?edit=1 cleared`);
-  ok(await pdfAgain, `${name}: the viewer fetched the PDF again`);
-  await s.browser.close();
-  return s.errors;
+    await asyncInkFlow(s, name, kind);
+    if (name === "mac") await passcodePollCheck(s, name);
+    await failedInkFlow(s, name);
+    await longPageFlow(s, name);
+    await editLinkFlow(s, name);
+    await toolsFlow(s, name, kind);
+    if (kind === "ipad") await ipadFlow(s, name);
+    await barFlow(s, name, kind);
+    if (!(await pressed(page, "side"))) await R(page, "side").click();
+    await pagesFlow(s, name, kind === "mac");
+    await netFlow(s, name);
+    await backFlow(s, name);
+    return s.errors;
+  } catch (e) {
+    await page.screenshot({ path: `${out}/${name}-stopped.png` }).catch(() => {});
+    if (s.errors.length) console.log("     errors so far:", JSON.stringify(s.errors.slice(0, 5)));
+    throw e;
+  } finally { await s.browser.close(); }
 }
 
 const cases = [

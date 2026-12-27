@@ -1,0 +1,91 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>One screen v2</title><style>
+@font-face { font-family: Hand; src: url(hand.ttf); }
+*{box-sizing:border-box}
+body{margin:0;padding:28px 32px;background:#111214;font:14px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;color:#eee;width:2040px}
+h1{font-size:22px;margin:0 0 4px} .lead{color:#aaa;margin:0 0 22px;max-width:1700px}
+h2{font-size:15px;margin:0 0 8px;color:#ddd}
+.row{display:flex;gap:28px;align-items:flex-start;margin-bottom:26px}
+.cap{font-size:12.5px;color:#aaa;margin-top:8px}
+.win{background:#18181b;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px #2f2f33,0 10px 30px rgba(0,0,0,.5);position:relative}
+.tl{height:26px;background:#232327;display:flex;align-items:center;gap:7px;padding:0 10px;border-bottom:1px solid #2f2f33}
+.tl i{width:11px;height:11px;border-radius:50%;background:#555;display:inline-block}
+.bar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:#1f1f22;border-bottom:1px solid #2f2f33;height:50px}
+.chip{height:32px;min-width:34px;padding:0 10px;border:1px solid #3a3a40;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;color:#eee;font-size:13px;background:#27272a;white-space:nowrap}
+.flat{height:32px;min-width:30px;padding:0 6px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:#ddd;font-size:15px}
+.flat.dim{color:#666}
+.title{min-width:0;line-height:1.2} .title b{display:block;font-size:13.5px;white-space:nowrap} .title small{color:#999;font-size:11px;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:#4ade80;display:inline-block;margin-left:6px;vertical-align:middle}
+.sp{flex:1}
+.seg{display:flex;padding:3px;background:#2e2e34;border-radius:10px;gap:2px}
+.seg span{height:28px;padding:0 12px;border-radius:7px;display:flex;align-items:center;font-size:12.5px;font-weight:600;color:#bbb}
+.seg span.on{background:#f4f4f5;color:#111}
+.well{display:flex;gap:2px;padding:3px;background:#2e2e34;border-radius:11px}
+.tool{width:40px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;position:relative;color:#ccc;font-size:15px}
+.tool.on{background:#f4f4f5;color:#111}
+.tool .sw{position:absolute;bottom:4px;left:50%;transform:translateX(-50%);width:15px;height:3px;border-radius:2px}
+.narrow .tool{width:31px}
+.pn{color:#999;font-size:12px;min-width:40px;text-align:center}
+.tags{display:flex;align-items:center;gap:6px;padding:6px 12px;background:#1b1b1e;border-bottom:1px solid #2a2a2e;font-size:12px;color:#999;height:36px;white-space:nowrap;overflow:hidden}
+.tag{height:22px;padding:0 8px;border-radius:11px;background:#2b2b31;color:#ddd;display:inline-flex;align-items:center;font-size:11.5px}
+.tag.pg{background:#1e3a4a;color:#bfe3f5}
+.add{height:22px;padding:0 8px;border-radius:11px;border:1px dashed #4a4a52;color:#999;display:inline-flex;align-items:center;font-size:11.5px}
+.body{display:flex;height:calc(100% - 26px - 50px - 36px - 26px)}
+.strip{width:92px;flex:none;border-right:1px solid #2f2f33;padding:10px 12px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.th{height:96px;background:#fff;border-radius:3px;position:relative;flex:none;border:1px solid #2f2f33}
+.th.cur{box-shadow:0 0 0 2px #3b82f6}
+.th small{position:absolute;right:4px;bottom:2px;font-size:10px;color:#777}
+.th::before{content:"";position:absolute;left:10px;right:10px;top:16px;height:30px;background:repeating-linear-gradient(#bbb 0 1px,transparent 1px 7px)}
+.stage{flex:1;display:flex;justify-content:center;padding:16px;overflow:hidden}
+.page{background:#fff;width:520px;height:693px;position:relative;color:#111;font-family:Hand;background-image:repeating-linear-gradient(transparent 0 33px,#e6e6ea 33px 34px);flex:none}
+.narrow .page{width:430px;height:573px}
+.page p{position:absolute;left:46px;margin:0;font-size:22px;line-height:34px}
+.status{height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:11.5px;color:#888;border-top:1px solid #2a2a2e;background:#18181b}
+.ann{position:absolute;background:#fde047;color:#111;font:600 11.5px/1.3 -apple-system,sans-serif;padding:5px 8px;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.4);max-width:230px}
+.ann::after{content:"";position:absolute;width:8px;height:8px;background:#fde047;transform:rotate(45deg)}
+.ann.up::after{top:-4px;left:18px} .ann.left::after{left:-4px;top:12px}
+.hl{position:absolute;height:16px;background:rgba(253,224,71,.45);border-radius:2px}
+.blue{color:#4e69c9}
+.notes{background:#1b1b1e;border-radius:10px;padding:14px 18px;max-width:1960px;color:#ccc;font-size:13px}
+.notes b{color:#eee}
+
+.tw{display:flex;gap:2px;padding:3px;background:#2e2e34;border-radius:11px}
+.pill{position:absolute;left:50%;transform:translateX(-50%);top:84px;display:flex;align-items:center;gap:6px;padding:6px 10px;background:#232327;border:1px solid #34343a;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.55);z-index:3}
+.pill .k{width:34px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#ccc;font-size:14px}
+.pill .k.on{background:#3a3a42;color:#fff}
+.pill .sz{width:30px;height:30px;border-radius:15px;display:flex;align-items:center;justify-content:center}
+.pill .sz i{background:#ddd;border-radius:50%;display:block}
+.pill .sz.on{background:#3a3a42}
+.pill .c{width:24px;height:24px;border-radius:12px;border:2px solid transparent}
+.pill .c.on{box-shadow:0 0 0 2px #232327,0 0 0 4px #f4f4f5}
+.pill .vs{width:1px;height:22px;background:#3a3a40;margin:0 4px}
+.undo{position:absolute;left:16px;top:96px;display:flex;gap:2px;padding:4px;background:#232327;border:1px solid #34343a;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.5);z-index:3}
+.undo span{width:34px;height:30px;display:flex;align-items:center;justify-content:center;color:#ddd;font-size:16px}
+.undo span.dim{color:#555}
+.loading{position:absolute;right:14px;top:10px;font:600 11px -apple-system,sans-serif;color:#555;background:#f1f1f3;border-radius:10px;padding:3px 8px}
+.spin{display:inline-block;width:9px;height:9px;border:2px solid #aaa;border-top-color:transparent;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.tool.wait{color:#666}
+.tline{display:flex;gap:0;margin-top:10px}
+.tline div{flex:1;padding:8px 10px;border-left:3px solid #3b82f6;background:#1b1b1e;font-size:12px;color:#ccc}
+.tline div b{display:block;color:#eee;font-size:12.5px}
+</style></head><body>
+<h1>One screen v2: write without waiting, Goodnotes-style tools</h1>
+<p class="lead">Mike's two asks: show the page at once and load the editable ink in the background, and borrow from the screenshot. The Read/Write switch becomes the first tool (☚), the colours and sizes move to a pill under the bar, undo/redo float. Dark mode, 960 px and 673 px.</p>
+<div class="row"><div><h2>1 · Reading (☚ picked)</h2><div class="win" style="width:960px;height:880px"><div class="tl"><i></i><i></i><i></i></div><div class="bar"><span class="flat">▯</span><span class="flat">‹</span><div class="title"><b>Work<span class="dot"></span></b><small>Notebooks · page 43 of 50</small></div><div class="sp"></div><div class="tw"><div class="tool on">☚</div><div class="tool">✎</div><div class="tool">▬</div><div class="tool">⌫</div><div class="tool"><b>T</b></div><div class="tool">☑</div></div><div class="sp"></div><span class="chip">Tags 3</span><span class="flat">⋯</span><span class="flat">‹</span><span class="pn">43/50</span><span class="flat">›</span></div><div class="body" style="height:calc(100% - 26px - 50px - 26px)"><div class="strip"><div class="th"><small>41</small></div><div class="th"><small>42</small></div><div class="th cur"><small>43</small></div><div class="th"><small>44</small></div><div class="th"><small>45</small></div><div class="th"><small>46</small></div></div><div class="stage"><div class="page">
+      <p style="top:68px">Dec 27 — planning</p>
+      <p style="top:136px">☐ budget review w/ Sam</p>
+      <p style="top:170px">☒ send Q4 deck</p>
+      <p style="top:204px">☐ book flights CN → US</p>
+      <p style="top:272px">ideas: merge reader + editor</p>
+    </div></div></div><div class="status"><span>Reading · ink for this page ready in the background</span><span>last written on the tablet 3 h ago</span></div><div class="ann up" style="left:330px;top:84px">No Read/Write switch: ☚ (read) is just the first tool. Pick ✎ and you are writing</div><div class="ann up" style="left:30px;top:84px;max-width:150px">▯ shows/hides the filmstrip (no folder tree)</div></div></div><div><h2>2 · Tapped ✎ a second later: writing while the ink loads</h2><div class="win" style="width:960px;height:880px"><div class="tl"><i></i><i></i><i></i></div><div class="bar"><span class="flat">▯</span><span class="flat">‹</span><div class="title"><b>Work<span class="dot"></span></b><small>Notebooks · page 43 of 50</small></div><div class="sp"></div><div class="tw"><div class="tool">☚</div><div class="tool on">✎</div><div class="tool">▬</div><div class="tool wait">⌫</div><div class="tool"><b>T</b></div><div class="tool wait">☑</div></div><div class="sp"></div><span class="chip">Tags 3</span><span class="flat">⋯</span><span class="flat">‹</span><span class="pn">43/50</span><span class="flat">›</span></div><div class="pill" style="top:84px"><span class="k on">✎</span><span class="k">✒</span><span class="k">✏</span><span class="vs"></span><span class="sz"><i style="width:5px;height:5px"></i></span><span class="sz on"><i style="width:8px;height:8px"></i></span><span class="sz"><i style="width:12px;height:12px"></i></span><span class="vs"></span><span class="c on" style="background:#111;border-color:#555"></span><span class="c" style="background:#4e69c9;"></span><span class="c" style="background:#b33e39;"></span><span class="c" style="background:#3f9d5a;"></span><span class="c" style="background:#fde047;"></span></div><div class="undo"><span>↶</span><span class="dim">↷</span></div><div class="body" style="height:calc(100% - 26px - 50px - 26px)"><div class="strip"><div class="th"><small>41</small></div><div class="th"><small>42</small></div><div class="th cur"><small>43</small></div><div class="th"><small>44</small></div><div class="th"><small>45</small></div><div class="th"><small>46</small></div></div><div class="stage"><div class="page"><span class="loading"><span class="spin"></span>loading ink · keep writing</span>
+      <p style="top:68px">Dec 27 — planning</p>
+      <p style="top:136px">☐ budget review w/ Sam</p>
+      <p style="top:170px">☒ send Q4 deck</p>
+      <p style="top:204px">☐ book flights CN → US</p>
+      <p style="top:272px">ideas: merge reader + editor</p><p style="top:306px" class="blue">→ one screen, no waiting</p>
+    </div></div></div><div class="status"><span>Writing · new strokes save once page ink arrives</span><span>⌘Z undo · Esc read</span></div><div class="ann left" style="left:745px;top:110px;max-width:190px">Options pill: pen kind, 3 sizes, 5 colours, one tap each. Shown only while a pen/highlighter is picked</div><div class="ann up" style="left:16px;top:142px;max-width:150px">Undo/redo float on their own, always in reach</div><div class="ann left" style="left:745px;top:250px;max-width:190px">Ink still loading: pen writes now. Eraser and ☑ wait (greyed) until it lands, ~1–2 s</div></div></div></div>
+<div class="row"><div class="narrow"><h2>3 · Narrow window, 673 px</h2><div class="win" style="width:673px;height:760px"><div class="tl"><i></i><i></i><i></i></div><div class="bar" style="gap:4px;padding:8px"><span class="flat">▯</span><div class="title"><b>Work<span class="dot"></span></b></div><div class="sp"></div><div class="tw"><div class="tool">☚</div><div class="tool on">✎</div><div class="tool">▬</div><div class="tool">⌫</div><div class="tool"><b>T</b></div><div class="tool">☑</div></div><div class="sp"></div><span class="flat">#</span><span class="flat">⋯</span><span class="pn" style="min-width:34px">43/50</span></div><div class="pill" style="top:84px"><span class="sz"><i style="width:5px;height:5px"></i></span><span class="sz on"><i style="width:8px;height:8px"></i></span><span class="sz"><i style="width:12px;height:12px"></i></span><span class="vs"></span><span class="c on" style="background:#111;border-color:#555"></span><span class="c" style="background:#4e69c9;"></span><span class="c" style="background:#b33e39;"></span><span class="c" style="background:#3f9d5a;"></span><span class="c" style="background:#fde047;"></span></div><div class="undo"><span>↶</span><span class="dim">↷</span></div><div class="body" style="height:calc(100% - 26px - 50px - 26px)"><div class="stage" style="padding-top:60px"><div class="page"><p style="top:60px;font-size:19px;left:36px">Dec 27 — planning</p><p style="top:120px;font-size:19px;left:36px">☐ budget review w/ Sam</p><p style="top:150px;font-size:19px;left:36px">☒ send Q4 deck</p></div></div></div><div class="status"><span>Saved</span><span>3 h ago on the tablet</span></div><div class="ann up" style="left:330px;top:132px;max-width:200px">Fits at 673 px: tools up top, options below, filmstrip hidden (▯)</div></div></div><div class="notes" style="flex:1"><b>Async Write: what happens when</b>
+<div class="tline"><div><b>0 s · page shown</b>PDF image, as fast as the reader today</div><div><b>+0.3 s on the page</b>its ink (stroke JSON) is prefetched quietly, editable notebooks only</div><div><b>tap ✎</b>writing starts at once; new strokes drawn on top, kept in the browser</div><div><b>ink lands (~1–2 s)</b>image swaps to live ink in place, no jump; eraser/☑ unlock; queued strokes save</div></div><br>
+<b>If the ink never loads</b>: the Retry banner from today; your new strokes stay on screen and save after Retry, nothing is lost.<br>
+<b>Learned from the screenshot</b>: tools as types up top, options in a floating pill below (replaces "tap again for colours"), undo/redo detached, page full width, sidebar behind a toggle.<br>
+<b>Not copied</b>: lasso, shapes, images, stickers: rm-pages can't write those to the tablet.</div></div>
+</body></html>

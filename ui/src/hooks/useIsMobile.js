@@ -30,3 +30,18 @@ export function useTouchReader() {
   }, []);
   return on;
 }
+
+// A phone, upright or on its side: it keeps the clean reader, with Write opening the phone editor.
+// Everything bigger (Mac windows down to 600 px, iPads) reads and writes notebooks on one screen.
+export const PHONE_QUERY = "(max-width: 599.98px), (pointer: coarse) and (max-height: 499.98px)";
+
+export function useIsPhone() {
+  const [on, setOn] = useState(() => window.matchMedia(PHONE_QUERY).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE_QUERY);
+    const onChange = (e) => setOn(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return on;
+}

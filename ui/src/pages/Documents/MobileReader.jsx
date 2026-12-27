@@ -88,7 +88,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
     <div className="mobile-reader" data-testid="mobile-reader" data-page={page} data-pages={pages} data-bars={chrome ? "shown" : "hidden"}
       style={{ position: "fixed", inset: 0, zIndex: 1040, background: "#111315", overflow: "hidden", display: "flex", flexDirection: "column" }}>
       {chrome && (
-        <div data-testid="reader-top" onPointerDown={poke} style={{ ...bar, top: 0, padding: "8px 8px 8px 4px", borderBottom: "1px solid #343a40", display: "flex", alignItems: "center", gap: 4 }}>
+        <div data-testid="reader-top" onPointerDown={poke} style={{ ...bar, top: 0, padding: "calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 8px calc(4px + env(safe-area-inset-left, 0px))", borderBottom: "1px solid #343a40", display: "flex", alignItems: "center", gap: 4 }}>
           <button type="button" aria-label="Back to folder" onClick={onBack}
             style={{ ...roundBtn, background: "transparent", fontSize: 20 }}><FaChevronLeft /></button>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -138,7 +138,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
         </div>
 
         {chrome && loaded && (
-          <div data-testid="reader-bottom" onPointerDown={poke} style={{ ...bar, bottom: 0, padding: "8px 0 10px", borderTop: "1px solid #343a40" }}>
+          <div data-testid="reader-bottom" onPointerDown={poke} style={{ ...bar, bottom: 0, padding: "8px env(safe-area-inset-right, 0px) calc(10px + env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px)", borderTop: "1px solid #343a40" }}>
             <Filmstrip page={page} pages={pages} tagged={tagged} onPick={goTo} />
             <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 14px", fontSize: 12, color: "#adb5bd" }}>
               <span>1</span>
@@ -155,7 +155,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
         <div data-testid="tag-sheet" style={{ position: "absolute", inset: 0, zIndex: 3, background: "rgba(0,0,0,.5)" }} onClick={() => setSheet(false)}>
           <div onClick={(e) => e.stopPropagation()}
             style={{ position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "70%", overflowY: "auto", background: "#212529",
-              color: "#f8f9fa", borderRadius: "14px 14px 0 0", padding: "16px 16px 24px", display: "flex", flexDirection: "column", gap: 14 }}>
+              color: "#f8f9fa", borderRadius: "14px 14px 0 0", padding: "16px 16px calc(24px + env(safe-area-inset-bottom, 0px))", display: "flex", flexDirection: "column", gap: 14 }}>
             <div style={{ display: "flex", alignItems: "center" }}>
               <strong style={{ flex: 1 }}>Tags</strong>
               <button type="button" onClick={() => setSheet(false)} style={{ ...roundBtn, width: "auto", padding: "0 14px", borderRadius: 8 }}>Done</button>
