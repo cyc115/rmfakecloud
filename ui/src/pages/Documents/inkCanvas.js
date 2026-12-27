@@ -16,6 +16,8 @@ import { swipeStep } from "./scrub";
 
 const PW = 1404, PH = 1872, OX = 702, PAGE = { x: -OX, y: 0, w: PW, h: PH }, AIR = 18.8, RULE = 52, ERASE_R = 12, BOX = 30;
 const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebooks / Work.";
+// rm-pages edits a page's ink file; a page never written on has none yet
+const EMPTY_PAGE = "This page is still empty on the tablet and can't be written on here yet. Add a page with ⋯ and write there.";
 const LOAD_TIMEOUT_MS = 20000;  // a page GET that has not answered by then failed (network), with Retry
 const INK_DELAY_MS = 300;       // reading: the page's strokes are fetched this long after landing on it
 
@@ -146,7 +148,8 @@ export function mountInkEditor(root, opts) {
 
   const url = (k = n) => `${api}/edit/docs/${encodeURIComponent(docId)}/pages/${k}`;
   const setStatus = (s) => { $("msg").textContent = s; };
-  const changes = () => added.length + erased.size + texts.length;
+  // not saved yet; on a page that turned out read-only nothing waits (note says so)
+  const changes = () => (view && !view.editable ? 0 : added.length + erased.size + texts.length);
   const count = () => (view ? view.page_count : pageCount);
 
   function showSaved() {
@@ -192,7 +195,7 @@ export function mountInkEditor(root, opts) {
   const keptKey = (k) => "rmEdit.kept.v1:" + docId + ":" + k;
   function keep() {
     try {
-      if (!view && (added.length || texts.length)) {
+      if ((!view || !view.editable) && (added.length || texts.length)) {
         localStorage.setItem(keptKey(n), JSON.stringify({ added: added.map((a) => ({ p: a.p, st: a.st })), texts }));
       } else localStorage.removeItem(keptKey(n));
     } catch (e) { /* private mode or full: they are still on screen */ }
@@ -430,7 +433,7 @@ export function mountInkEditor(root, opts) {
       // the strokes are not here yet: the pen and T write now (kept, saved once they land);
       // the eraser and ☑ need the strokes
       if (!isDraw(tool) && tool !== "text") { setStatus("The page ink is still loading: the eraser and ☑ work once it lands."); return; }
-    } else if (!view.editable) { setStatus(READ_ONLY); return; }
+    } else if (!view.editable) { setStatus(note() || READ_ONLY); return; }
     if (undoing) return;
     try { live.setPointerCapture(ev.pointerId); } catch (e) { /* a pointer the browser no longer tracks */ }
     saver.cancel();  // no save while the pen is down
@@ -780,8 +783,10 @@ export function mountInkEditor(root, opts) {
   });
   // what to know before writing on this page; nothing while only reading
   function note() {
-    if (tool === "read") return "";
-    if (!view.editable) return READ_ONLY;
+    const lost = !view.editable && added.length + texts.length ? " What you just wrote here can't be saved." : "";
+    if (!view.editable && view.pages_editable) return tool === "read" && !lost ? "" : EMPTY_PAGE + lost;
+    if (tool === "read" && !lost) return "";
+    if (!view.editable) return READ_ONLY + lost;
     const age = view.tablet_changed_at ? (Date.now() - Date.parse(view.tablet_changed_at)) / 60000 : null;
     return age !== null && age < 10 ? "Written on the tablet " + Math.max(1, Math.round(age)) + " min ago. Let it sync first." : "";
   }
@@ -925,7 +930,7 @@ export function mountInkEditor(root, opts) {
     view = j; penInfo = j; ghost = null;
     if (!j.typed) bgImg = null;
     pagesOk = !!(j.editable && j.pages_editable);
-    try { localStorage.removeItem(keptKey(n)); } catch (e) { /* private mode */ }  // from here they save by themselves
+    keep();  // the kept copy goes: from here they save by themselves
     const ids = new Set(view.strokes.map((s) => s.id)); erased = new Set([...erased].filter((id) => ids.has(id)));
     for (const a of added) a.seg = penSeg(xy(a.p), a.st);
     heads();
