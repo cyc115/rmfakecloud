@@ -14,6 +14,19 @@
 import { Saver, afterSave } from "./inkEdit";
 import { swipeStep } from "./scrub";
 
+// the bar's icons, drawn here: as characters each device picks its own font (tofu boxes, or colour emoji on an iPad)
+const icon = (d) => '<svg class="ie-svg" viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
+const IC = {
+  side: icon('<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>'),
+  read: icon('<path d="M8 12.5V5.2a1.6 1.6 0 0 1 3.2 0V11m0-.5a1.6 1.6 0 0 1 3.2 0v1m0-.3a1.6 1.6 0 0 1 3.2 0v1m0-.2a1.5 1.5 0 0 1 3 0V16c0 3-2.2 5-5.2 5h-1.8c-2 0-3.3-.8-4.5-2.4L4.4 13.6a1.6 1.6 0 0 1 2.5-1.9L8 13"/>'),
+  pen: icon('<path d="M4 20l1.2-4.8L16.2 4.2a2 2 0 0 1 2.8 0l.8.8a2 2 0 0 1 0 2.8L8.8 18.8z"/><path d="M14 6.5l3.5 3.5"/>'),
+  hl: icon('<path d="M9 14.5L17 4.5l3.5 3L12.5 17H9z"/><path d="M9 14.5L6.5 18.5h4L12.5 17"/>'),
+  erase: icon('<path d="M8.5 19.5L3.8 14.8a1.8 1.8 0 0 1 0-2.5l8-8a1.8 1.8 0 0 1 2.5 0l5 5a1.8 1.8 0 0 1 0 2.5l-7.7 7.7z"/><path d="M8 8.2l7.5 7.5M8.5 19.5H20"/>'),
+  check: icon('<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 12.2l3 3 5.2-6"/>'),
+  undo: icon('<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5 5 0 0 1 0 10h-3.5"/>'),
+  redo: icon('<path d="M15.5 5L20 9.5 15.5 14"/><path d="M20 9.5H10a5 5 0 0 0 0 10h3.5"/>'),
+};
+
 const PW = 1404, PH = 1872, OX = 702, PAGE = { x: -OX, y: 0, w: PW, h: PH }, AIR = 18.8, RULE = 52, ERASE_R = 12, BOX = 30;
 const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebooks / Work.";
 // rm-pages edits a page's ink file; a page never written on has none yet
@@ -24,7 +37,7 @@ const INK_DELAY_MS = 300;       // reading: the page's strokes are fetched this 
 const HTML = `
   <header>
     <div class="ie-left">
-      <button data-r="side" class="ie-flat" title="Show or hide the pages" aria-label="Pages sidebar" aria-pressed="false">▯</button>
+      <button data-r="side" class="ie-flat" title="Show or hide the pages" aria-label="Pages sidebar" aria-pressed="false">${IC.side}</button>
       <button data-r="done" class="ie-flat" title="Back to the folder" aria-label="Back">‹</button>
       <button data-r="back" aria-label="Previous page">‹</button>
       <div class="ie-title"><b><span data-r="title"></span><span data-r="saved" aria-live="polite"><i class="ie-dot"></i><span class="ie-st"></span></span></b><small data-r="sub"></small></div>
@@ -33,12 +46,12 @@ const HTML = `
     <div class="ie-group" data-r="toolsHome">
       <div data-r="tools" role="toolbar" aria-label="Tools">
         <div class="ie-well">
-          <button data-r="toolRead" class="ie-t" title="Read: turn pages, no ink (Esc)" aria-label="Read" aria-pressed="false"><span class="ie-ic">☚</span></button>
-          <button data-r="toolPen" class="ie-t" title="Pen (P · 1 2 3 pick a pen)" aria-label="Pen" aria-pressed="false"><span class="ie-ic">✎</span><i class="ie-sw"></i></button>
-          <button data-r="hl" class="ie-t" title="Highlighter (H)" aria-label="Highlighter" aria-pressed="false"><span class="ie-ic">▬</span><i class="ie-sw"></i></button>
-          <button data-r="toolErase" class="ie-t" title="Eraser (E · hold E to erase, let go for the pen)" aria-label="Eraser" aria-pressed="false"><span class="ie-ic">⌫</span></button>
+          <button data-r="toolRead" class="ie-t" title="Read: turn pages, no ink (Esc)" aria-label="Read" aria-pressed="false"><span class="ie-ic">${IC.read}</span></button>
+          <button data-r="toolPen" class="ie-t" title="Pen (P · 1 2 3 pick a pen)" aria-label="Pen" aria-pressed="false"><span class="ie-ic">${IC.pen}</span><i class="ie-sw"></i></button>
+          <button data-r="hl" class="ie-t" title="Highlighter (H)" aria-label="Highlighter" aria-pressed="false"><span class="ie-ic">${IC.hl}</span><i class="ie-sw"></i></button>
+          <button data-r="toolErase" class="ie-t" title="Eraser (E · hold E to erase, let go for the pen)" aria-label="Eraser" aria-pressed="false"><span class="ie-ic">${IC.erase}</span></button>
           <button data-r="toolText" class="ie-t" title="Type to ink (T)" aria-label="Type to ink" aria-pressed="false"><span class="ie-ic ie-tx">T</span></button>
-          <button data-r="check" class="ie-t" title="Task marks: tap a box to X it, swipe across a task to strike it" aria-label="Task marks" aria-pressed="false"><span class="ie-ic">☑</span></button>
+          <button data-r="check" class="ie-t" title="Task marks: tap a box to X it, swipe across a task to strike it" aria-label="Task marks" aria-pressed="false"><span class="ie-ic">${IC.check}</span></button>
         </div>
       </div>
     </div>
@@ -61,8 +74,8 @@ const HTML = `
         <textarea data-r="textBox" rows="1" placeholder="Type, then Enter" aria-label="Text to write"></textarea>
       </div></div>
       <div data-r="hist" class="ie-pill" role="group" aria-label="Undo and redo">
-        <button data-r="undo" class="ie-flat" title="Undo (⌘Z · two-finger tap)" aria-label="Undo" disabled>↶</button>
-        <button data-r="redo" class="ie-flat" title="Redo (⌘⇧Z · three-finger tap)" aria-label="Redo" disabled>↷</button>
+        <button data-r="undo" class="ie-flat" title="Undo (⌘Z · two-finger tap)" aria-label="Undo" disabled>${IC.undo}</button>
+        <button data-r="redo" class="ie-flat" title="Redo (⌘⇧Z · three-finger tap)" aria-label="Redo" disabled>${IC.redo}</button>
       </div>
     </div>
   </div>
@@ -694,7 +707,7 @@ export function mountInkEditor(root, opts) {
       const b = document.createElement("button"); b.className = "ie-k" + (k === t ? " on" : ""); b.dataset.kind = k;
       const i = DRAW[k], ps = prefs.slots[i];
       b.title = "Pen " + (i + 1) + (i === 0 ? " · your tablet pen" : "") + " (" + (i + 1) + ")"; b.setAttribute("aria-label", "Pen " + (i + 1));
-      b.innerHTML = '<span class="ie-ic">' + ["✎", "✒", "✏"][i] + "</span><i></i>";
+      b.innerHTML = '<span class="ie-ic">' + IC.pen + "</span><i></i>";
       b.querySelector("i").style.background = looks({ c: ps.c, s: ps.s }).c;
       b.onclick = () => setTool(k);
       ks.append(b);

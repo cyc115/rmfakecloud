@@ -37,6 +37,7 @@
 .ink-ed .ie-well { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--well); margin-right: 6px; }
 .ink-ed { --well: #ececef; --hover: rgba(0,0,0,.06); }
 @media (prefers-color-scheme: dark) { .ink-ed { --well: #2e2e34; --hover: rgba(255,255,255,.08); } }
+.ink-ed .ie-svg { width: 20px; height: 20px; display: block; margin: 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .ink-ed .ie-t, .ink-ed .ie-flat { border: 0; background: transparent; min-width: 0; padding: 0; height: 34px; color: var(--fg); }
 .ink-ed .ie-t { width: 44px; position: relative; border-radius: 8px; font-size: 16px; }
 .ink-ed .ie-flat { width: 34px; border-radius: 8px; font-size: 16px; }
