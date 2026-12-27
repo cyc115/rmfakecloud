@@ -49,15 +49,17 @@ if (live) {
 
 // the mock notebook's PDF: the page's two strokes where the live ink has them, and at the bottom a gray
 // box that only the PDF has, so a test can tell the page image from the live ink
-const MARK = [600, 1780];  // its centre, page units
-function pdf(pages) {
+const LONG = 2125, MARK = [600, 1780];  // its centre, page units
+// long: page 1 reaches down to y 2125, as rm-pages renders a page with ink below the tablet's edge
+function pdf(pages, long) {
   const n = pages.length;
   const kids = pages.map((_, i) => `${3 + 2 * i} 0 R`).join(" ");
   const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`];
   pages.forEach((id, i) => {
-    const ink = id.startsWith("new") ? "" : [300, 404].map((y) => `202 ${1872 - y} m 502 ${1872 - y} l S `).join("");
-    const c = `q 3.6 w 0 G ${ink}0.6 g ${MARK[0] + 702 - 20} ${1872 - MARK[1] - 20} 40 40 re f Q`;
-    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1404 1872] /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
+    const H = long && i === 0 ? LONG : 1872;
+    const ink = id.startsWith("new") ? "" : [300, 404, ...(H > 1872 ? [2100] : [])].map((y) => `202 ${H - y} m 502 ${H - y} l S `).join("");
+    const c = `q 3.6 w 0 G ${ink}0.6 g ${MARK[0] + 702 - 20} ${H - MARK[1] - 20} 40 40 re f Q`;
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1404 ${H}] /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
   });
   let s = "%PDF-1.4\n";
   const offs = objs.map((o, i) => { const at = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
@@ -72,6 +74,7 @@ const tree = {
   Entries: [
     { id: "f-nb", name: "Notebooks", isFolder: true, lastModified: now, children: [
       { id: "nb-inbox", name: "inbox", type: "notebook", lastModified: now, size: 1 },
+      { id: "nb-long", name: "Work", type: "notebook", lastModified: now, size: 1 },
       { id: "nb-ideas", name: "Ideas", type: "notebook", lastModified: now, size: 1 },
     ] },
     { id: "pdf-ai", name: "AI in software engineering at Google", type: "pdf", lastModified: now, size: 1 },
@@ -96,7 +99,7 @@ function mockApi(page, log, ctl) {
     const json = (o, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(o) });
     let m;
     if (p === "/documents") return json(tree);
-    if ((m = p.match(/^\/documents\/([^/]+)$/))) return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf(pages) });
+    if ((m = p.match(/^\/documents\/([^/]+)$/))) return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf(pages, m[1] === "nb-long") });
     if (p.endsWith("/position")) return req.method() === "GET" ? json({ page: 0, source: "none" }) : json({});
     if (p.endsWith("/tags")) {
       if (req.method() === "POST") {
@@ -140,10 +143,11 @@ function mockApi(page, log, ctl) {
         if (ctl.fail[n] > 0) { ctl.fail[n]--; return route.abort("internetdisconnected"); }
         if (n > pages.length) return json({ error: "page " + n + " is not in this document" }, 404);
         const id = pages[n - 1];
-        return json({ doc_id: m[1], title: "inbox", path: "Notebooks", n, page_count: pages.length, page_id: id, hash,
+        const long = m[1] === "nb-long";  // page 1 longer than the tablet's, page 2 with typed text
+        return json({ doc_id: m[1], title: long ? "Work" : "inbox", ...(long && n === 2 ? { typed: true } : {}), path: "Notebooks", n, page_count: pages.length, page_id: id, hash,
           editable: true, pages_editable: true, removed_count: removed.length, pdf_page: null, tablet_changed_at: null,
           pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 },
-          strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404)] });
+          strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404), ...(long && n === 1 ? [stroke("1:12", -500, 2100)] : [])] });
       }
       const body = req.postDataJSON(), entry = { path: p, body, status: 200 };
       log.push(entry);
@@ -275,10 +279,10 @@ async function audit(s, label, scope = ".ink-ed") {
   // bar, the other pill or a message (2026-12-27: redo sat on zoom in the narrow window)
   const boxes = await page.evaluate(() => {
     const ed = document.querySelector(".ink-ed") || document.querySelector('[data-testid="mobile-reader"]');
-    const all = [...ed.querySelectorAll('header button, [data-testid="reader-top"] button, [data-r="tools"] button, [data-r="status"] button, [data-r="hist"], [data-r="hist"] button, [data-r="opts"], [data-r="opts"] button, [data-r="banner"], [data-r="banner"] button')];
+    const all = [...ed.querySelectorAll('header button, [data-testid="reader-top"] button, [data-r="tools"] button, [data-r="status"] button, [data-r="hist"], [data-r="hist"] button, [data-r="opts"], [data-r="opts"] button, [data-r="banner"], [data-r="banner"] button, [data-r="ptoast"].show, [data-r="ptoast"].show button, [data-r="selbar"], [data-r="selbar"] button')];
     // the open Tags panel lies over all of it on purpose (barFlow checks nothing covers it)
     return all.filter((e) => !e.closest(".ie-tagpop") && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").map((e) => {
-      const r = e.getBoundingClientRect(), box = e.closest('[data-r="hist"], [data-r="opts"], [data-r="banner"]');
+      const r = e.getBoundingClientRect(), box = e.closest('[data-r="hist"], [data-r="opts"], [data-r="banner"], [data-r="ptoast"], [data-r="selbar"]');
       return { n: e.dataset.r || e.getAttribute("aria-label") || e.textContent.trim().slice(0, 8), box: box ? box.dataset.r : "", whole: e === box, x: r.left, y: r.top, r: r.right, b: r.bottom };
     }).filter((r) => r.r - r.x > 0);
   });
@@ -296,7 +300,7 @@ async function audit(s, label, scope = ".ink-ed") {
 const R = (page, r) => page.locator(`[data-r="${r}"]`);
 const canvasBox = (page) => R(page, "live").boundingBox();
 // page units (x -702..702, y 0..1872) to screen
-const at = (box, x, y) => [box.x + (x + 702) * box.width / 1404, box.y + y * box.height / 1872];
+const at = (box, x, y) => [box.x + (x + 702) * box.width / 1404, box.y + y * box.width / 1404];
 const same = (a, b, tol = 0.6) => !!a && !!b && ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) <= tol);
 const show = (b) => b && `${b.x.toFixed(1)},${b.y.toFixed(1)} ${b.width.toFixed(1)}x${b.height.toFixed(1)}`;
 // the darkest pixel (0..255) drawn on the page canvas within r page units of a point
@@ -304,7 +308,7 @@ const dark = (page, x, y, r = 5) => page.evaluate(([x, y, r]) => {
   const c = document.querySelector('[data-r="base"]'), k = c.width / 1404, d = Math.max(1, Math.ceil(r * k));
   const px = c.getContext("2d").getImageData(Math.round((x + 702) * k) - d, Math.round(y * k) - d, 2 * d + 1, 2 * d + 1).data;
   let v = 255;
-  for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) v = Math.min(v, (px[i] + px[i + 1] + px[i + 2]) / 3);
+  for (let i = 0; i < px.length; i += 4) v = Math.min(v, 255 + (px[i + 3] / 255) * ((px[i] + px[i + 1] + px[i + 2]) / 3 - 255));  // over the white page
   return v;
 }, [x, y, r]);
 const isImage = async (page) => { const v = await dark(page, ...MARK, 3); return v > 120 && v < 190; };  // the PDF's gray box
@@ -331,9 +335,9 @@ async function goPage(s, n) {
   await inkLanded(s);
 }
 // open the notebook in the one-screen viewer and wait for its page image or ink
-async function open(s, search, held) {
+async function open(s, search, held, doc = "nb-inbox") {
   if (held) s.ctl.hold[held] = gate();
-  await s.page.goto(`${base}/documents/nb-inbox${search}`);
+  await s.page.goto(`${base}/documents/${doc}${search}`);
   await s.page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
   return until(s, () => isImage(s.page), 8000);
 }
@@ -358,6 +362,11 @@ async function asyncInkFlow(s, name, kind) {
   ok(await R(page, "toolErase").isDisabled() && await R(page, "check").isDisabled(), `${name}: eraser and ☑ greyed while the ink loads`);
   ok(!(await R(page, "toolPen").isDisabled()) && !(await R(page, "hl").isDisabled()) && !(await R(page, "toolText").isDisabled()), `${name}: pen, highlighter and T ready`);
   ok(await R(page, "opts").isHidden(), `${name}: no options pill in read`);
+  if (kind !== "phone") {
+    const tag = page.locator(".ie-tagbtn"), narrow = page.viewportSize().width <= 780;
+    await tag.waitFor({ timeout: 5000 });
+    ok(await tag.locator(".ie-tagicon").isVisible() === narrow && await tag.locator(".ie-taglab").isVisible() !== narrow, `${name}: the tag button says ${narrow ? "#" : "Tags"}`);
+  }
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   ok(wide <= 1, `${name}: no sideways scroll (${wide}px)`);
   await page.waitForTimeout(500);
@@ -459,6 +468,39 @@ async function failedInkFlow(s, name) {
   await page.waitForTimeout(300);
   ok(saves(s).length === k3 + 2, `${name}: exactly one resend`);
   forgive(s, /409/, 2);
+}
+
+// a page longer than the tablet's (ink below its edge), and one with typed text
+async function longPageFlow(s, name) {
+  const { page } = s;
+  ok(await open(s, "?page=1&edit=1", 1, "nb-long"), `${name}: long page: the image shows`);
+  await page.waitForTimeout(300);
+  const b0 = await canvasBox(page), ratio = b0.height / b0.width;
+  ok(Math.abs(ratio - LONG / 1404) < 0.005, `${name}: long page: the canvas is as long as the PDF page (${show(b0)})`);
+  ok(await dark(page, -350, 2100) < 100, `${name}: long page: the ink below the tablet's edge shows in the image`);
+  const [x, y] = at(b0, -300, 1500);
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 90, y, { steps: 6 }); await page.mouse.up();
+  const k = saves(s).length;
+  release(s, 1);
+  await inkLanded(s);
+  ok(same(b0, await canvasBox(page)), `${name}: long page: box unchanged when the ink lands (${show(b0)} -> ${show(await canvasBox(page))})`);
+  ok(!(await isImage(page)) && await dark(page, -350, 2100) < 100 && await dark(page, -350, 300) < 100 && await dark(page, -270, 1500) < 100,
+    `${name}: long page: live ink in the same places, the new stroke too`);
+  const b = await save(s, k);
+  ok(b && Math.abs(b.body.add[0].p[1] - 1500) < 4 && Math.abs(b.body.add[0].p[0] + 300) < 4, `${name}: long page: saved where it was drawn (${b && b.body.add[0].p.slice(0, 2)})`);
+  await savedDot(s);
+  await page.screenshot({ path: `${out}/${name}-long.png` });
+  await goPage(s, 2);
+  await page.waitForTimeout(300);
+  ok(await isImage(page), `${name}: typed text: the page image stays once the ink landed (typed text is only in it)`);
+  await drawLine(page, 1000);
+  ok(await dark(page, -250, 1000) < 80 && await save(s, k + 1) && await savedDot(s), `${name}: typed text: a new stroke goes on top and saves`);
+  await page.waitForTimeout(300);
+  ok(await isImage(page), `${name}: typed text: still there after the save`);
+  await goPage(s, 1);
+  await goPage(s, 2);
+  await page.waitForTimeout(500);
+  ok(await isImage(page), `${name}: typed text: and after coming back to the page`);
 }
 
 // 3. ?edit=1 and Esc; read stays read
@@ -1000,6 +1042,7 @@ async function run(name, ctxOpts, phone) {
     await asyncInkFlow(s, name, kind);
     if (name === "mac") await passcodePollCheck(s, name);
     await failedInkFlow(s, name);
+    await longPageFlow(s, name);
     await editLinkFlow(s, name);
     await toolsFlow(s, name, kind);
     if (kind === "ipad") await ipadFlow(s, name);
