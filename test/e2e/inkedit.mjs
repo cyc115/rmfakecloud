@@ -830,6 +830,8 @@ async function pagesFlow(s, name, mac) {
   await page.locator('[data-r="dialog"]').filter({ hasText: "2 strokes" }).waitFor({ timeout: 5000 });
   ok(s.log.length === from, `${name}: nothing removed before confirming`);
   await audit(s, `${name} confirm`, '[data-r="dialog"]');
+  ok(await page.evaluate(() => { const o = document.querySelector('.ink-ed [data-r="opts"]'), b = o.getBoundingClientRect();
+    return !b.width || !o.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), `${name}: the options pill is behind the open dialog`);
   await page.locator('[data-r="dlgOk"]').click();
   op = await waitOp(s, from, /\/remove$/);
   ok(op && op.body.page_id === "p1", `${name}: Remove → remove p1`);

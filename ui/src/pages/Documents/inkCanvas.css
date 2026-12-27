@@ -197,7 +197,7 @@
 .ink-ed [data-r="hist"] { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; gap: 2px; padding: 4px; }
 .ink-ed.phone [data-r="hist"] { top: 8px; left: 8px; }
 /* the options pill: pen slots | sizes | colours, under the bar while a pen or the highlighter is picked */
-.ink-ed [data-r="opts"] { position: fixed; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 5px 8px; min-width: 0; }
+.ink-ed [data-r="opts"] { position: fixed; z-index: 7; display: flex; align-items: center; gap: 4px; padding: 5px 8px; min-width: 0; }
 .ink-ed [data-r="opts"] > div { display: flex; align-items: center; gap: 4px; margin: 0; }
 .ink-ed [data-r="opts"] .ie-psep { width: 1px; align-self: stretch; margin: 4px 6px; background: var(--line); }
 .ink-ed [data-r="opts"] button { width: 34px; height: 34px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fg); position: relative; }
