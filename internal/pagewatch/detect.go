@@ -28,7 +28,9 @@ type Input struct {
 	Now     time.Time
 	// MinAge a page blob younger than this is skipped; 0 = no skip window
 	MinAge time.Duration
-	User   string
+	// FeedOnly plan the feed alone: no rule is looked at, so no rule state moves
+	FeedOnly bool
+	User     string
 }
 
 // Plan the events of one sweep. Advance returns the next state given the
@@ -89,7 +91,9 @@ func Detect(in Input) Plan {
 	d.collectDocs()
 	d.recordSeen()
 	d.feed()
-	d.pipeline()
+	if !in.FeedOnly {
+		d.pipeline()
+	}
 	return d.plan()
 }
 

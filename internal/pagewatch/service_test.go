@@ -801,3 +801,84 @@ func TestServiceDefaultMinAge(t *testing.T) {
 		t.Fatalf("MinAge = %v", s.MinAge)
 	}
 }
+
+// tabletSyncRun one run as a tablet sync triggers it
+func (e *svcEnv) tabletSyncRun() *RunEntry {
+	e.t.Helper()
+	ul := e.svc.loop(uid)
+	ul.runMu.Lock()
+	defer ul.runMu.Unlock()
+	r, err := e.svc.runLocked(context.Background(), ul, TriggerTabletSync)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
+}
+
+func TestTabletSyncRunSendsTheFeedAtOnceAndLeavesTheRules(t *testing.T) {
+	e := newSvcEnv(t)
+	e.rule("r1")
+	e.ft.Notebook("nb", "Notes", "")
+	e.page("nb", "p1", "strokes_a.rm")
+	e.run()
+	e.svc.MinAge = time.Hour
+	e.page("nb", "p1", "strokes_ab.rm")
+	before, _ := e.svc.Store().LoadState(uid)
+
+	if r := e.tabletSyncRun(); r.Feed != 1 || r.Pipeline != 0 || r.Accepted != 1 {
+		t.Fatalf("run %+v", r)
+	}
+	if evs := e.sender.last(); len(evs) != 1 || evs[0].Watched || evs[0].Kind != KindEdit {
+		t.Fatalf("events %+v", evs)
+	}
+	after, _ := e.svc.Store().LoadState(uid)
+	b, _ := json.Marshal(before.Rules)
+	a, _ := json.Marshal(after.Rules)
+	if !bytes.Equal(a, b) {
+		t.Fatalf("a feed run moved rule state:\n%s\n%s", b, a)
+	}
+
+	// nothing changed: nothing sent, and no entry in the kept runs
+	if r := e.tabletSyncRun(); r.Feed != 0 {
+		t.Fatalf("run %+v", r)
+	}
+	if runs, _ := e.svc.Store().LoadRuns(uid); len(runs) != 2 {
+		t.Fatalf("runs %+v", runs)
+	}
+
+	// the full run still sends the rule's event, and not the feed's again
+	e.svc.MinAge = time.Nanosecond
+	if r := e.timerRun(); r.Feed != 0 || r.Pipeline != 1 || r.PipelineAccepted != 1 {
+		t.Fatalf("run %+v", r)
+	}
+}
+
+func TestTriggerRunsTheFeedInTheLoop(t *testing.T) {
+	e := newSvcEnv(t)
+	e.ft.Notebook("nb", "Notes", "")
+	e.page("nb", "p1", "strokes_a.rm")
+	e.svc.Debounce = 10 * time.Millisecond
+	e.svc.Trigger(uid) // no loop yet: ignored
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); e.svc.Wait() }()
+	e.svc.Start(ctx)
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; i < 500; i++ {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out: " + what)
+	}
+	wait("the first run", func() bool { return e.sender.count() == 1 })
+	e.page("nb", "p1", "strokes_ab.rm")
+	e.svc.Trigger(uid)
+	e.svc.Trigger(uid)
+	wait("the feed run", func() bool { evs := e.sender.last(); return len(evs) == 1 && evs[0].PageID == "p1" })
+	time.Sleep(50 * time.Millisecond)
+	if n := e.sender.count(); n != 2 {
+		t.Fatalf("%d runs, want the first and one feed run", n)
+	}
+}
