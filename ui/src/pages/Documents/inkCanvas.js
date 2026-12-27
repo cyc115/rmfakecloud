@@ -220,7 +220,7 @@ export function mountInkEditor(root, opts) {
     const c = count();
     $("title").textContent = view ? view.title : opts.title || "";
     const path = view ? view.path : opts.path || "";
-    $("sub").textContent = (mode === "phone" ? (path.split(" / ").pop() || "") : path) + (c ? " · page " + n + " of " + c : "");
+    $("sub").textContent = [mode === "phone" ? path.split(" / ").pop() : path, c ? "page " + n + " of " + c : ""].filter(Boolean).join(" · ");
     $("pageNo").textContent = c ? n + "/" + c : String(n);
     $("pageBtn").hidden = !(unified || canPages());
     if (c && c !== toldPages) { toldPages = c; if (opts.onInfo) opts.onInfo({ pages: c }); }

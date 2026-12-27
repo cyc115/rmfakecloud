@@ -78,6 +78,7 @@ const tree = {
       { id: "nb-ideas", name: "Ideas", type: "notebook", lastModified: now, size: 1 },
     ] },
     { id: "pdf-ai", name: "AI in software engineering at Google", type: "pdf", lastModified: now, size: 1 },
+    { id: "nb-top", name: "AI scratch", type: "notebook", lastModified: now, size: 1 },  // in no folder
   ],
   Trash: [],
 };
@@ -144,7 +145,7 @@ function mockApi(page, log, ctl) {
         if (n > pages.length) return json({ error: "page " + n + " is not in this document" }, 404);
         const id = pages[n - 1];
         const long = m[1] === "nb-long";  // page 1 longer than the tablet's, page 2 with typed text
-        return json({ doc_id: m[1], title: long ? "Work" : "inbox", ...(long && n === 2 ? { typed: true } : {}), path: "Notebooks", n, page_count: pages.length, page_id: id, hash,
+        return json({ doc_id: m[1], title: long ? "Work" : m[1] === "nb-top" ? "AI scratch" : "inbox", ...(long && n === 2 ? { typed: true } : {}), path: m[1] === "nb-top" ? "" : "Notebooks", n, page_count: pages.length, page_id: id, hash,
           editable: true, pages_editable: true, removed_count: removed.length, pdf_page: null, tablet_changed_at: null,
           pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 },
           strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404), ...(long && n === 1 ? [stroke("1:12", -500, 2100)] : [])] });
@@ -680,6 +681,12 @@ async function backFlow(s, name) {
   await R(page, "done").click();
   ok(await until(s, async () => (await page.locator(".ink-ed").count()) === 0 && page.url().endsWith("/documents/f-nb")), `${name}: ‹ goes back to the folder (${page.url()})`);
   ok(await page.getByText("Ideas").count() > 0, `${name}: the folder lists its notebooks`);
+  await open(s, "?page=1", 0, "nb-top");
+  await inkLanded(s);
+  const sub = (await R(page, "sub").textContent()).trim();
+  ok(/^page 1 of \d+$/.test(sub), `${name}: a notebook in no folder shows just its page (${sub})`);
+  await R(page, "done").click();
+  ok(await until(s, async () => (await page.locator(".ink-ed").count()) === 0 && page.url().endsWith("/documents")), `${name}: ‹ goes back to My Files (${page.url()})`);
 }
 
 // 6. iPad: real touch and Pencil input
