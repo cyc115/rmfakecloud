@@ -149,7 +149,7 @@ async function session(name, ctxOpts) {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
-  page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
+  page.on("console", (m) => { if (m.type() === "error" && !/ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push("console: " + m.text()); });
   page.on("response", (r) => { if (r.status() >= 400 && !r.url().includes("/glitchtip")) errors.push(`HTTP ${r.status()} ${r.url()}`); });
   const log = [];
   // live: nothing is written; a write (e.g. the viewer's reading position) gets a fake 200, not an
@@ -231,9 +231,48 @@ async function audit(s, label, scope = ".ink-ed") {
       if (!c.disabled && c.ratio < 3) bad.push(`${name} ${state}: ${c.fg} on ${c.bg} (${c.ratio.toFixed(1)}:1)`);
     }
   }
+  // no two controls drawn on top of each other (2026-12-27: redo sat on zoom in the narrow window)
+  const boxes = await page.evaluate((sc) => [...document.querySelectorAll(`${sc} header button, ${sc} [data-r="status"] button`)]
+    .filter((e) => e.offsetParent && getComputedStyle(e).visibility !== "hidden")
+    .map((e) => { const r = e.getBoundingClientRect(); return { n: e.dataset.r || e.textContent.trim().slice(0, 8), x: r.left, y: r.top, r: r.right, b: r.bottom }; })
+    .filter((r) => r.r - r.x > 0), scope);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], c = boxes[j];
+    if (Math.min(a.r, c.r) - Math.max(a.x, c.x) > 1 && Math.min(a.b, c.b) - Math.max(a.y, c.y) > 1) bad.push(`${a.n} overlaps ${c.n}`);
+  }
   await page.mouse.move(1, 1);
   ok(bad.length === 0, `${label}: ${n} controls on screen and readable at rest and on hover ${bad.length ? JSON.stringify(bad.slice(0, 6)) : ""}`);
   await page.screenshot({ path: `${out}/${label.replace(/[^\w-]+/g, "_")}.png` });
+}
+
+// The connection home drops (China, 2026-12-27): a page that does not load ends in a clear message with
+// Retry, not "Loading page 43…" forever; Retry loads it. A failed background poll shows no error banner.
+async function netFlow(s, name) {
+  if (live) return;
+  const { page } = s;
+  const [cur, count] = (await page.locator('[data-r="pageNo"]').innerText()).split("/").map(Number);
+  const dir = cur < count ? "next" : "prev", to = cur < count ? cur + 1 : cur - 1;
+  await page.route(`**/ui/api/edit/docs/*/pages/${to}`, (r) => r.abort("internetdisconnected"), { times: 1 });
+  // the phone pages with the arrows by the title (back/fwd); the others with prev/next
+  const btn = page.locator(`[data-r="${dir}"]`);
+  await ((await btn.isVisible()) ? btn : page.locator(`[data-r="${dir === "next" ? "fwd" : "back"}"]`)).click();
+  const msg = page.locator('[data-r="banner"]').filter({ hasText: new RegExp(`Page ${to} did not load`) });
+  ok(await msg.waitFor({ timeout: 5000 }).then(() => true, () => false), `${name}: a dropped page load says so (${await page.locator('[data-r="banner"]').innerText().catch(() => "")})`);
+  ok(!/^Loading page/.test(await page.locator('[data-r="msg"]').innerText()), `${name}: not stuck on "Loading page ${to}…"`);
+  ok(await pageNoIs(page, `${to}/${count}`) && await page.locator('[data-r="wrap"].ie-stale').count() === 1,
+    `${name}: the counter says page ${to}; the old page is dimmed and takes no ink`);
+  await page.screenshot({ path: `${out}/${name}-load-failed.png` });
+  await audit(s, name + " load failed");
+  await page.locator('[data-r="retry"]').click();
+  ok(await pageNoIs(page, `${to}/${count}`) && await page.locator('[data-r="banner"]').isHidden(), `${name}: Retry loads the page and clears the message`);
+}
+async function passcodePollCheck(s, name) {
+  if (live) return;
+  const { page } = s;
+  await page.route("**/ui/api/passcode/resets", (r) => r.abort("internetdisconnected"), { times: 1 });
+  await page.waitForTimeout(5600);  // one poll round fails
+  ok(await page.locator(".alert-danger").count() === 0 && await page.getByText("Failed to fetch").count() === 0,
+    `${name}: a failed background poll shows no "Failed to fetch" banner`);
 }
 
 // ⤢ zoom: bigger page, but the toolbar stays on screen and only the page area scrolls
@@ -511,7 +550,8 @@ async function run(name, ctxOpts, phone) {
     ok(await page.getByLabel("Write on this page").count() === 0, `${name}: no Write button on Notebooks / Ideas`);
   }
   await page.goto(`${base}/documents/${doc}?page=1`);
-  await readerFlow(s, name, phone || ctxOpts.hasTouch);
+  if (name === "mac") await passcodePollCheck(s, name);
+  await readerFlow(s, name, phone || ctxOpts.hasTouch || (ctxOpts.viewport && ctxOpts.viewport.width < 768));
   await page.getByLabel("Write on this page").first().click({ timeout: 15000 });
   await page.locator('[data-testid="ink-editor"] [data-r="msg"]').filter({ hasText: /strokes/ }).waitFor({ state: "attached", timeout: 15000 });
   ok(page.url().includes("edit=1"), `${name}: ?edit=1 in the address`);
@@ -588,6 +628,7 @@ async function run(name, ctxOpts, phone) {
   await page.screenshot({ path: `${out}/${name}-edited.png` });
   await toolsFlow(s, name, phone ? "phone" : ctxOpts.hasTouch ? "ipad" : "mac");
   await pagesFlow(s, name, !phone && !ctxOpts.hasTouch);
+  await netFlow(s, name);
   // 6. Done: back to the viewer, which loads the PDF again
   const pdfAgain = page.waitForRequest((r) => /\/ui\/api\/documents\/nb-inbox\?v=1/.test(r.url()), { timeout: 8000 }).then(() => true, () => false);
   await page.locator('[data-r="done"]').click();
@@ -601,10 +642,11 @@ async function run(name, ctxOpts, phone) {
 const cases = [
   ["mac", { viewport: { width: 1280, height: 820 }, colorScheme: "dark" }, false],  // Mike's Mac is in dark mode
   ["mac-light", { viewport: { width: 960, height: 990 }, colorScheme: "light" }, false],  // his window size, light
+  ["mac-narrow", { viewport: { width: 673, height: 930 }, colorScheme: "dark" }, false],  // the narrow rm Edit window (2026-12-27 screenshot)
   ["ipad", { ...devices["iPad Pro 11"] }, false],
   ["phone", { ...devices["iPhone 13"] }, true],
 ];
-for (const [name, opts, phone] of cases) {
+for (const [name, opts, phone] of cases.filter(([n]) => !process.env.ONLY || process.env.ONLY.split(",").includes(n))) {
   try {
     const errors = await run(name, opts, phone);
     ok(errors.length === 0, `${name}: no JS/console errors or HTTP >= 400 ${errors.length ? JSON.stringify(errors.slice(0, 5)) : ""}`);
