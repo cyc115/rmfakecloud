@@ -9,7 +9,7 @@
   .ink-ed { --bg: #18181b; --fg: #eee; --muted: #999; --line: #2f2f33; --chip: #27272a; --accent: #e4e4e7;
             --warn-bg: #2a1d12; --warn: #fb923c; --sel: #3b82f6; --bar: #1f1f22; --ok: #4ade80; }
 }
-.ink-ed { position: fixed; inset: 0; z-index: 1060; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+.ink-ed { position: fixed; inset: 0; z-index: 1060; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr);
           /* the home-screen app draws under the iPad's status bar, whose text is white: a dark strip there in every theme */
           border-top: env(safe-area-inset-top, 0px) solid #111214;
           background: var(--bg); color: var(--fg); overscroll-behavior: none; overflow: hidden;
@@ -55,8 +55,8 @@
 .ink-ed [data-r="saved"].err .ie-dot { background: #dc2626; }
 .ink-ed [data-r="saved"]:not(.err) .ie-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 /* messages float at the bottom of the page area: showing one never moves the page */
-.ink-ed header { grid-row: 1; } .ink-ed .ie-body { grid-row: 2; } .ink-ed [data-r="status"] { grid-row: 3; }
-.ink-ed [data-r="banner"] { display: none; grid-row: 2; align-self: end; justify-self: center; z-index: 6; max-width: calc(100% - 24px); margin-bottom: 12px;
+.ink-ed header { grid-row: 1; } .ink-ed .ie-body { grid-row: 2; grid-column: 1; } .ink-ed [data-r="status"] { grid-row: 3; }
+.ink-ed [data-r="banner"] { display: none; grid-row: 2; grid-column: 1; align-self: end; justify-self: center; z-index: 6; max-width: calc(100% - 24px); margin-bottom: 12px;
                             padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn);
                             border: 1px solid var(--warn); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.22); }
 .ink-ed [data-r="banner"].show { display: block; }
@@ -132,8 +132,9 @@
                             bottom: calc(40px + env(safe-area-inset-bottom)); background: #1f1f22; color: #fff; padding: 6px 8px 6px 14px;
                             border-radius: 8px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
 .ink-ed [data-r="ptoast"].show { display: flex; }
+.ink-ed.msg [data-r="ptoast"] { margin-bottom: 60px; }  /* above a message with Retry */
 .ink-ed [data-r="ptoast"] button { background: transparent; border: 0; color: #60a5fa; font-weight: 600; height: 28px; min-width: 0; padding: 0 6px; }
-.ink-ed.phone [data-r="ptoast"] { bottom: calc(84px + env(safe-area-inset-bottom)); }
+.ink-ed.phone [data-r="ptoast"] { bottom: calc(132px + env(safe-area-inset-bottom)); }
 .ink-ed [data-r="dialog"], .ink-ed [data-r="removed"] { position: fixed; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%);
                             width: min(92vw, 360px); background: var(--chip); color: var(--fg); border-radius: 14px; padding: 18px;
                             box-shadow: 0 16px 40px rgba(0,0,0,.25); }
@@ -183,7 +184,7 @@
 .ink-ed.phone button.ie-t.on { background: var(--accent); color: var(--bg); }
 .ink-ed.phone [data-r="undo"] { width: 48px; height: 42px; }
 .ink-ed.phone [data-r="wrap"] { padding: 58px 10px 10px; }
-.ink-ed.phone [data-r="banner"] { margin-bottom: 8px; }
+.ink-ed.phone [data-r="banner"] { margin-bottom: 58px; }  /* above the options pill */
 .ink-ed.phone [data-r="tools"] { grid-row: 4; justify-content: space-between; margin: 8px 10px calc(10px + env(safe-area-inset-bottom));
                                  background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
 
@@ -210,8 +211,8 @@
 .ink-ed [data-r="opts"] .ie-s.on { box-shadow: 0 0 0 2px var(--fg); }
 .ink-ed [data-r="opts"] button.on { color: var(--fg); }
 .ink-ed.phone [data-r="opts"] { left: 10px !important; right: 10px; top: auto !important; bottom: calc(78px + env(safe-area-inset-bottom)); justify-content: space-between; }
-.ink-ed.phone [data-r="opts"] .ie-psep { margin: 4px 2px; }
-.ink-ed.phone [data-r="opts"] button { width: 30px; height: 30px; }
+.ink-ed.phone [data-r="opts"], .ink-ed.phone [data-r="opts"] > div { gap: 0; } .ink-ed.phone [data-r="opts"] .ie-psep { margin: 4px 1px; }
+.ink-ed.phone [data-r="opts"] button { width: 30px; height: 30px; flex: 0 1 30px; }
 /* reading: no ink cursor */
 .ink-ed.reading [data-r="live"] { cursor: default; }
 .ink-ed:not(.reading) [data-r="live"] { cursor: crosshair; }

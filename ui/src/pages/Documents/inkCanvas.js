@@ -141,7 +141,7 @@ export function mountInkEditor(root, opts) {
   // the page before its ink lands: the PDF page image, or (a page saved in this visit) its last strokes
   let pdfP = opts.pdf || null, pageCount = 0, bgImg = null, bgTok = 0, ghost = null;
   const seen = new Map();       // n -> the view after the last save here (the PDF is older than that)
-  let bgIds = new Set();        // the strokes the page image shows (a page with typed text keeps its image)
+  const pdfIds = new Map();     // n -> ids of the strokes the page image shows (a page with typed text keeps its image)
   let inkTimer = 0, loadingN = 0, penInfo = null;
   let failedLoad = false;       // the page's ink did not load (Retry); new strokes still wait
   let sideOn = typeof prefs.side === "boolean" ? prefs.side : (root.clientWidth || window.innerWidth) >= 900;
@@ -263,7 +263,7 @@ export function mountInkEditor(root, opts) {
     pageEl.style.height = Math.round(box.h * scale) + "px";
     for (const c of [base, live]) { c.width = Math.round(w * dpr); c.height = Math.round(box.h * scale * dpr); }
     redraw();
-    if (resized && !view && !ghost) drawBg(n);  // the PDF image again at the new size (sharp)
+    if (resized && needsImage()) drawBg(n);  // the PDF image again at the new size (sharp)
     placeOpts();
     pillRoom(false);
   }
@@ -348,6 +348,7 @@ export function mountInkEditor(root, opts) {
     for (const c of [bctx, lctx]) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, base.width, base.height); setT(c); c.lineCap = "round"; c.lineJoin = "round"; }
     // the tablet's typed text is in the page image only, not among the strokes: while that image is
     // right (no stroke of it erased), it stays and what is new goes on top
+    const bgIds = pdfIds.get(n) || new Set();
     const over = view && view.typed && bgImg && !erased.size && view.strokes.length >= bgIds.size
       && [...bgIds].every((id) => view.strokes.some((s) => s.id === id));
     const v = view || ghost;
@@ -375,6 +376,7 @@ export function mountInkEditor(root, opts) {
     if (cur && cur.p.length && isDraw(tool)) drawSeg(lctx, penSeg(xy(cur.p), cur.st));
   }
   // the page image from the PDF (pdf.js), drawn once at the canvas's size; a newer call wins
+  const needsImage = () => { const v = view || ghost; return !v || !!v.typed; };
   async function drawBg(k) {
     if (!pdfP) return;
     const tok = ++bgTok;
@@ -382,9 +384,9 @@ export function mountInkEditor(root, opts) {
       const doc = await pdfP;
       if (tok !== bgTok || closed) return;
       if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount); return; } }
-      if (k !== n || view || ghost) return;
+      if (k !== n || !needsImage()) return;
       const pg = await doc.getPage(k);
-      if (tok !== bgTok || k !== n || view || ghost || closed) return;
+      if (tok !== bgTok || k !== n || !needsImage() || closed) return;
       const at1 = pg.getViewport({ scale: 1 });
       // one PDF point = one page unit; a longer page grew downwards (its ink says so if not)
       if (at1.width >= PW - 1) {
@@ -396,7 +398,7 @@ export function mountInkEditor(root, opts) {
       const c = document.createElement("canvas"); c.width = W; c.height = H;
       const cx = c.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
       await pg.render({ canvasContext: cx, viewport: vp }).promise;
-      if (tok !== bgTok || k !== n || view || ghost || closed) return;
+      if (tok !== bgTok || k !== n || !needsImage() || closed) return;
       bgImg = c; redraw();
       // the neighbours' data ahead of time (range requests), so paging stays instant
       for (const m of [k + 1, k - 1]) if (m >= 1 && m <= doc.numPages) doc.getPage(m).catch(() => {});
@@ -505,6 +507,8 @@ export function mountInkEditor(root, opts) {
   }
   live.addEventListener("pointerup", endPointer);
   live.addEventListener("pointercancel", endPointer);
+  // no mouse events after a touch: they would take the focus off the text field a tap just opened
+  live.addEventListener("touchend", (ev) => { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
   // ☑ with a finger on the iPad, from one screen point to another (the same one: a tap)
   function fingerMark(from, end) {
     if (!view || !view.editable || !from) return;
@@ -668,7 +672,7 @@ export function mountInkEditor(root, opts) {
     if (t !== "read" && was === "read" && $("toast")) $("toast").style.opacity = "0";
     // a pen before the reading prefetch: fetch the strokes now
     if (t !== "read" && !view && !failedLoad && !loadingN && inkTimer) { clearTimeout(inkTimer); inkTimer = 0; load(); }
-    refreshButtons(); idleStatus();
+    refreshButtons(); placeOpts(); idleStatus();
   }
   // the pen and highlighter buttons show their colour and width
   function swatches() {
@@ -745,12 +749,14 @@ export function mountInkEditor(root, opts) {
   $("side").onclick = () => { sideOn = !sideOn; prefs.side = sideOn; savePrefs(); applySide(); layout(); strip(); };
   function toggleZoom() { zoom = zoom === 1 ? 2 : 1; layout(); }
   // iPad reading: a tap hides the bars (the page alone), another brings them back
+  let bareAt = null;  // [scrollTop before the bars went, right after]
   function toggleBars() {
-    const y = pageEl.getBoundingClientRect().top;
+    const y = pageEl.getBoundingClientRect().top, top = wrap.scrollTop;
     const bare = root.classList.toggle("bare");
     if (bare) hideOpts(); else if (isDraw(tool)) showOpts(tool);
     layout();
-    wrap.scrollTop += pageEl.getBoundingClientRect().top - y;  // the page stays put, as far as it can
+    if (bare) { wrap.scrollTop += pageEl.getBoundingClientRect().top - y; bareAt = [top, wrap.scrollTop]; }  // the page stays put, as far as it can
+    else if (bareAt) wrap.scrollTop = bareAt[0] + top - bareAt[1];  // back where it was, plus what was scrolled since
   }
   for (const [r, d] of [["prev", -1], ["back", -1], ["next", 1], ["fwd", 1]]) $(r).onclick = () => go(n + d);
   // hold E: the eraser while the key is down, back to the tool it replaced when it comes up
@@ -792,6 +798,7 @@ export function mountInkEditor(root, opts) {
   }
   function banner(s, retry) {
     const b = $("banner"); b.textContent = s; b.classList.toggle("show", !!s);
+    root.classList.toggle("msg", !!s);  // an Undo toast moves up, clear of it
     if (retry) { const r = document.createElement("button"); r.dataset.r = "retry"; r.textContent = "Retry"; r.onclick = retry; b.append(" ", r); }
   }
   // the ink did not load: the page image stays, new strokes stay on it (saved after Retry)
@@ -836,7 +843,7 @@ export function mountInkEditor(root, opts) {
     heads();
     if (!setBox(ghost ? extent(ghost) : PAGE)) redraw();
     strip(); refreshButtons(); idleStatus();
-    if (!ghost) drawBg(m);
+    if (needsImage()) drawBg(m);
     if (now) return load();
     inkTimer = setTimeout(() => { inkTimer = 0; load(); }, tool === "read" ? INK_DELAY_MS : 0);
     return Promise.resolve(true);
@@ -926,7 +933,7 @@ export function mountInkEditor(root, opts) {
     if (closed || want !== n) return false;
     loadingN = 0;
     if (!r.ok) { loadFailed(j.error || ("HTTP " + r.status)); return false; }
-    if (!view) bgIds = new Set(j.strokes.map((s) => s.id));
+    if (!pdfIds.has(n)) pdfIds.set(n, new Set(j.strokes.map((s) => s.id)));
     view = j; penInfo = j; ghost = null;
     if (!j.typed) bgImg = null;
     pagesOk = !!(j.editable && j.pages_editable);
@@ -1056,7 +1063,7 @@ export function mountInkEditor(root, opts) {
   }
   // pages were added or removed: thumbnails, page numbers and the PDF all moved
   function moved() {
-    pagesRev++; seen.clear(); pageCount = 0; toldPages = 0;
+    pagesRev++; seen.clear(); pdfIds.clear(); pageCount = 0; toldPages = 0;
     $("strip").dataset.count = "";
     pdfP = opts.reloadPdf ? opts.reloadPdf() : null;
   }

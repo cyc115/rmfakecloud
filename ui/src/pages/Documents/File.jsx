@@ -283,7 +283,7 @@ export default function FileViewer({ file, onSelect }) {
     if (!ed && pdfTask.current) { pdfTask.current.destroy().catch(() => {}); pdfTask.current = null; pdfAsk.current = 0; }
   };
   const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, onReady: onEditorReady, onPage: onEditPage };
-  const toFolder = () => onSelect(file.parent && file.parent.level >= 0 ? file.parent : { id: "root" });
+  const toFolder = () => onSelect(file.parent);
 
   // Mac and iPad: a notebook Mike may write in is read and written on one screen; ?edit=1 opens it with
   // the pen picked
