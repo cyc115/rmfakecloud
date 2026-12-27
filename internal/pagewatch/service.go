@@ -20,6 +20,8 @@ const (
 	TriggerStart  = "start"
 	TriggerTimer  = "timer"
 	TriggerRunNow = "run now"
+	// TriggerTabletSync a feed-only run right after a sync (Trigger)
+	TriggerTabletSync = "tablet sync"
 )
 
 // Run modes, in RunEntry.Mode
@@ -66,6 +68,8 @@ type Service struct {
 	// MinAge a page blob younger than this is skipped by timer runs
 	// (DefaultMinAge unless set; 0 = no skip window). Run now skips no page.
 	MinAge time.Duration
+	// Debounce delay between the last root write and the feed run it triggers
+	Debounce time.Duration
 	// UserRescan how often the user list is re-read to start new loops
 	UserRescan time.Duration
 	// IntervalUnit the unit of Settings.IntervalMinutes (a minute; shorter in tests)
@@ -82,6 +86,10 @@ type Service struct {
 
 type userLoop struct {
 	uid string
+	// kick a tablet sync asks the loop for a feed run
+	kick       chan struct{}
+	debounceMu sync.Mutex
+	debounce   *time.Timer
 	// runMu one run at a time; guards cache and lag
 	runMu sync.Mutex
 	// cache .content infos by blob hash, kept in memory between runs
@@ -113,6 +121,7 @@ func NewService(st autoorganize.Storage, cfgs *autoorganize.Store, sender Sender
 		store:        NewStore(st.UserDataPath),
 		Now:          time.Now,
 		MinAge:       DefaultMinAge,
+		Debounce:     20 * time.Second,
 		UserRescan:   time.Minute,
 		IntervalUnit: time.Minute,
 		ChunkEvents:  DefaultChunkEvents,
@@ -134,7 +143,7 @@ func (s *Service) loopLocked(uid string) *userLoop {
 	ul, ok := s.users[uid]
 	if !ok {
 		ul = &userLoop{
-			uid: uid, cache: map[string]autoorganize.ContentInfo{},
+			uid: uid, kick: make(chan struct{}, 1), cache: map[string]autoorganize.ContentInfo{},
 			lag: map[string]int{}, alerted: map[string]bool{},
 			skips: map[string]int{}, skipAlerted: map[string]bool{},
 			missingAlerted: map[string]bool{},
@@ -202,8 +211,7 @@ func (s *Service) interval(uid string) time.Duration {
 func (s *Service) runLoop(ctx context.Context, ul *userLoop) {
 	defer s.wg.Done()
 	log.Info(logPrefix, "watcher started for ", ul.uid)
-	trigger := TriggerStart
-	for {
+	run := func(trigger string) {
 		ul.runMu.Lock()
 		run, err := s.runLocked(ctx, ul, trigger)
 		ul.runMu.Unlock()
@@ -211,15 +219,51 @@ func (s *Service) runLoop(ctx context.Context, ul *userLoop) {
 			// runs that started already logged their failure at Error
 			log.Warn(logPrefix, ul.uid, ": ", err)
 		}
+	}
+	trigger := TriggerStart
+	for {
+		run(trigger)
 		wait := s.interval(ul.uid)
 		ul.nextAt.Store(s.Now().Add(wait).UnixMilli())
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
+		full := time.NewTimer(wait)
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				full.Stop()
+				return
+			case <-ul.kick: // a feed run never puts off the full one
+				run(TriggerTabletSync)
+			case <-full.C:
+				waiting = false
+			}
 		}
 		trigger = TriggerTimer
 	}
+}
+
+// Trigger schedules a feed run after a device root write, Debounce after the
+// last one. The tablet uploads a page only once Mike has paused (~3 min after
+// the last stroke), so the feed run has no MinAge: a handwritten #tag acts
+// within a minute of the upload. Page rules wait for the full run.
+func (s *Service) Trigger(uid string) {
+	s.mu.Lock()
+	ul, ok := s.users[uid]
+	started := ok && ul.started
+	s.mu.Unlock()
+	if !started {
+		return // the loop's first run is a full one
+	}
+	ul.debounceMu.Lock()
+	defer ul.debounceMu.Unlock()
+	if ul.debounce != nil {
+		ul.debounce.Stop()
+	}
+	ul.debounce = time.AfterFunc(s.Debounce, func() {
+		select {
+		case ul.kick <- struct{}{}:
+		default: // one is already waiting
+		}
+	})
 }
 
 // RunNow one run now. It returns ErrBusy while another run is going. A
@@ -327,13 +371,14 @@ func (s *Service) runLocked(ctx context.Context, ul *userLoop, trigger string) (
 	snap.AttachPages(cc.Get)
 	// Run now is Mike pressing the button right after writing: no settle
 	// window, every changed page goes now. The timer keeps MinAge.
+	feedOnly := trigger == TriggerTabletSync
 	minAge := s.MinAge
-	if trigger == TriggerRunNow {
+	if trigger == TriggerRunNow || feedOnly {
 		minAge = 0
 	}
 	plan := Detect(Input{
 		Snap: snap, Config: cfg, State: st, Content: cc.Get, ModTime: blobs.ModTime,
-		Now: start, MinAge: minAge, User: uid,
+		Now: start, MinAge: minAge, FeedOnly: feedOnly, User: uid,
 	})
 	for h := range ul.cache {
 		if !cc.Used()[h] {
@@ -344,8 +389,10 @@ func (s *Service) runLocked(ctx context.Context, ul *userLoop, trigger string) (
 		return fail("snapshot not trusted", errors.New(plan.Abort), nil)
 	}
 	run.Feed, run.Pipeline, run.Skipped = len(plan.Feed), len(plan.Pipeline), len(plan.Skipped)
-	s.trackSkips(ul, plan)
-	s.trackMissing(ul, plan)
+	if !feedOnly { // the streaks count full runs
+		s.trackSkips(ul, plan)
+		s.trackMissing(ul, plan)
+	}
 
 	// dry mode sends the feed only; the pipeline events stay planned, so their
 	// baselines do not move
@@ -368,14 +415,16 @@ func (s *Service) runLocked(ctx context.Context, ul *userLoop, trigger string) (
 	// Advance(empty) still applies the "always" effects (Seen, LastActive,
 	// first-run baselines), so a failed send persists those and nothing else
 	next := plan.Advance(acceptedOnly(accepted, send))
-	s.trackLag(ul, plan, accepted, dry)
-	var pending int64
-	for _, ev := range plan.Pipeline {
-		if dry || !accepted[ev.TraceID] {
-			pending++
+	if !feedOnly {
+		s.trackLag(ul, plan, accepted, dry)
+		var pending int64
+		for _, ev := range plan.Pipeline {
+			if dry || !accepted[ev.TraceID] {
+				pending++
+			}
 		}
+		ul.pending.Store(pending)
 	}
-	ul.pending.Store(pending)
 	if err := s.store.SaveState(uid, next); err != nil {
 		// the events are re-sent next run under the same trace ids
 		ids := make([]string, 0, len(accepted))
@@ -386,6 +435,9 @@ func (s *Service) runLocked(ctx context.Context, ul *userLoop, trigger string) (
 		}
 		first := ids[:min(len(ids), 5)]
 		return fail("cannot save state", err, log.Fields{"accepted_count": len(ids), "accepted_first": first})
+	}
+	if feedOnly && run.Feed == 0 && run.Error == "" {
+		return run, nil // most syncs change no page: not worth one of the kept runs
 	}
 	s.finish(ul, run)
 	return run, nil

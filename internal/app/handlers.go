@@ -646,6 +646,15 @@ func (app *App) locateService(c *gin.Context) {
 	response := messages.HostResponse{Host: host, Status: "OK"}
 	c.JSON(http.StatusOK, response)
 }
+
+// rootWritten a device changed the tree: the document rules and the page feed look at it soon
+func (app *App) rootWritten(uid string) {
+	app.organizer.Trigger(uid)
+	if app.pageWatch != nil {
+		app.pageWatch.Trigger(uid)
+	}
+}
+
 func (app *App) syncComplete(c *gin.Context) {
 	log.Info("Sync complete")
 	uid := userID(c)
@@ -653,7 +662,7 @@ func (app *App) syncComplete(c *gin.Context) {
 
 	var res messages.SyncCompleted
 	res.ID = app.hub.NotifySync(uid, deviceID)
-	app.organizer.Trigger(uid)
+	app.rootWritten(uid)
 	c.JSON(http.StatusOK, res)
 }
 
@@ -671,7 +680,7 @@ func (app *App) syncCompleteV2(c *gin.Context) {
 	log.Info("got sync completed, gen: ", req.Generation)
 
 	notificationID := app.hub.NotifySync(uid, deviceID)
-	app.organizer.Trigger(uid)
+	app.rootWritten(uid)
 
 	res := messages.SyncCompleted{
 		ID: notificationID,
@@ -770,7 +779,7 @@ func (app *App) syncUpdateRootV3(c *gin.Context) {
 
 		app.hub.NotifySync(uid, deviceID)
 	}
-	app.organizer.Trigger(uid)
+	app.rootWritten(uid)
 
 	c.JSON(http.StatusOK, messages.SyncRootV3Response{
 		Generation: newgeneration,
