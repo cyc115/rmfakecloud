@@ -53,6 +53,7 @@ func TestTagHelpRows(t *testing.T) {
 	want := []got{
 		{"#delete", "anywhere", "not pinned"},
 		{"#read", "Research Reports, Financial Reports", "PDFs & books, not pinned"},
+		{"#muse", "anywhere", ""},
 		{"#extract", "anywhere", ""},
 		{"-inbox", "pages that send to-dos", ""},
 		{"no automation", "anywhere", ""},
