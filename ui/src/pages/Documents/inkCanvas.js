@@ -1,45 +1,48 @@
-// rm Edit, the viewer's edit mode: draws a reMarkable page from its strokes and writes Mike's
-// Pencil / finger / mouse strokes, erasures, typed ink and task marks back to it. No Save button:
-// the page saves itself about a second after the pen lifts (inkEdit.Saver); undo after a save puts
-// back the page as it was before that save (rm-pages keeps the bytes each save replaced).
+// The reader and rm Edit in one screen (mockup docs/design/unified-viewer/mockup-v2, Mike 2026-12-27):
+// no Read/Write switch, ☚ (read) is just the first tool. The page shows at once from the document's
+// PDF (pdf.js, as the reader always did); on the notebooks Mike may write in, the page's strokes load
+// in the background (~0.3 s after landing on it, at once when a pen is picked) and replace the image in
+// place. A pen works before they land: new strokes wait in the browser and save once they arrive.
+// Then it writes Mike's Pencil / finger / mouse strokes, erasures, typed ink and task marks back. No
+// Save button: the page saves itself about a second after the pen lifts (inkEdit.Saver); undo after a
+// save puts back the page as it was before that save (rm-pages keeps the bytes each save replaced).
 // Pages (mockup 2026-12-22): add a blank page after/before one, remove one (the tablet's own
 // "deleted" mark, ink kept: a 10 s Undo toast, then the Removed pages panel restores it).
 //
 // Page coordinates: x -702..702, y 0..1872 (the tablet's screen units). The strokes come from
 // GET {api}/edit/docs/{doc}/pages/{n} drawn as rmc draws them; rm-pages turns the edits into ink.
 import { Saver, afterSave } from "./inkEdit";
+import { swipeStep } from "./scrub";
 
 const PW = 1404, PH = 1872, OX = 702, RULE = 52, ERASE_R = 12, BOX = 30;
 const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebooks / Work.";
 const LOAD_TIMEOUT_MS = 20000;  // a page GET that has not answered by then failed (network), with Retry
+const INK_DELAY_MS = 300;       // reading: the page's strokes are fetched this long after landing on it
 
 const HTML = `
   <header>
     <div class="ie-left">
-      <button data-r="done" title="Back to reading (Esc)">Done</button>
+      <button data-r="side" class="ie-flat" title="Show or hide the pages" aria-label="Pages sidebar" aria-pressed="false">▯</button>
+      <button data-r="done" class="ie-flat" title="Back to the folder" aria-label="Back">‹</button>
       <button data-r="back" aria-label="Previous page">‹</button>
-      <div class="ie-title"><b><span data-r="title">Write</span><span data-r="saved" aria-live="polite"><i class="ie-dot"></i><span class="ie-st"></span></span></b><small data-r="sub"></small></div>
+      <div class="ie-title"><b><span data-r="title"></span><span data-r="saved" aria-live="polite"><i class="ie-dot"></i><span class="ie-st"></span></span></b><small data-r="sub"></small></div>
       <button data-r="fwd" aria-label="Next page">›</button>
     </div>
     <div class="ie-group" data-r="toolsHome">
       <div data-r="tools" role="toolbar" aria-label="Tools">
         <div class="ie-well">
-          <button data-r="toolPen" class="ie-t on" title="Pen 1 (1) · tap again for colour and thickness" aria-pressed="true"><span class="ie-ic">✎</span><i class="ie-sw"></i><span class="ie-caret">▾</span></button>
-          <button data-r="pen2" class="ie-t" title="Pen 2 (2) · tap again for colour and thickness" aria-pressed="false"><span class="ie-ic">✎</span><i class="ie-sw"></i><span class="ie-caret">▾</span></button>
-          <button data-r="pen3" class="ie-t" title="Pen 3 (3) · tap again for colour and thickness" aria-pressed="false"><span class="ie-ic">✎</span><i class="ie-sw"></i><span class="ie-caret">▾</span></button>
-          <button data-r="hl" class="ie-t" title="Highlighter (H) · tap again for thickness" aria-pressed="false"><span class="ie-ic">▬</span><i class="ie-sw"></i><span class="ie-caret">▾</span></button>
-          <button data-r="toolErase" class="ie-t" title="Eraser (E · hold E to erase, let go for the pen)" aria-pressed="false"><span class="ie-ic">⌫</span></button>
-          <button data-r="toolText" class="ie-t" title="Type to ink (T)" aria-pressed="false"><span class="ie-ic ie-tx">T</span></button>
-          <button data-r="check" class="ie-t" title="Task marks: tap a box to X it, swipe across a task to strike it" aria-pressed="false"><span class="ie-ic">☑</span></button>
+          <button data-r="toolRead" class="ie-t" title="Read: turn pages, no ink (Esc)" aria-label="Read" aria-pressed="false"><span class="ie-ic">☚</span></button>
+          <button data-r="toolPen" class="ie-t" title="Pen (P · 1 2 3 pick a pen)" aria-label="Pen" aria-pressed="false"><span class="ie-ic">✎</span><i class="ie-sw"></i></button>
+          <button data-r="hl" class="ie-t" title="Highlighter (H)" aria-label="Highlighter" aria-pressed="false"><span class="ie-ic">▬</span><i class="ie-sw"></i></button>
+          <button data-r="toolErase" class="ie-t" title="Eraser (E · hold E to erase, let go for the pen)" aria-label="Eraser" aria-pressed="false"><span class="ie-ic">⌫</span></button>
+          <button data-r="toolText" class="ie-t" title="Type to ink (T)" aria-label="Type to ink" aria-pressed="false"><span class="ie-ic ie-tx">T</span></button>
+          <button data-r="check" class="ie-t" title="Task marks: tap a box to X it, swipe across a task to strike it" aria-label="Task marks" aria-pressed="false"><span class="ie-ic">☑</span></button>
         </div>
-        <button data-r="undo" class="ie-flat" title="Undo (⌘Z · two-finger tap)" aria-label="Undo" disabled>↶</button>
-        <button data-r="redo" class="ie-flat" title="Redo (⌘⇧Z · three-finger tap)" aria-label="Redo" disabled>↷</button>
       </div>
     </div>
     <div class="ie-right">
-      <button data-r="zoom" class="ie-flat" title="Fit the page to the window" aria-label="Zoom" aria-pressed="false">⤢</button>
-      <button data-r="pageBtn" class="ie-flat" aria-haspopup="menu" title="Add or remove pages" aria-label="Page menu" hidden>⋯</button>
-      <span class="ie-sep ie-navsep"></span>
+      <span data-r="tagsSlot" class="ie-tagslot"></span>
+      <button data-r="pageBtn" class="ie-flat" aria-haspopup="menu" title="Pages, zoom, download" aria-label="More">⋯</button>
       <div class="ie-group" data-r="nav">
         <button data-r="prev" class="ie-flat" title="Previous page (←)" aria-label="Previous page">‹</button>
         <span data-r="pageNo">–</span>
@@ -50,17 +53,25 @@ const HTML = `
   <div data-r="banner"></div>
   <div class="ie-body">
     <nav data-r="strip" aria-label="Pages"></nav>
-    <div data-r="wrap"><div data-r="page">
-      <canvas data-r="base"></canvas><canvas data-r="live"></canvas>
-      <textarea data-r="textBox" rows="1" placeholder="Type, then Enter" aria-label="Text to write"></textarea>
-    </div></div>
+    <div class="ie-main">
+      <div data-r="wrap"><div data-r="page">
+        <canvas data-r="base"></canvas><canvas data-r="live"></canvas>
+        <textarea data-r="textBox" rows="1" placeholder="Type, then Enter" aria-label="Text to write"></textarea>
+      </div></div>
+      <div data-r="hist" class="ie-pill" role="group" aria-label="Undo and redo">
+        <button data-r="undo" class="ie-flat" title="Undo (⌘Z · two-finger tap)" aria-label="Undo" disabled>↶</button>
+        <button data-r="redo" class="ie-flat" title="Redo (⌘⇧Z · three-finger tap)" aria-label="Redo" disabled>↷</button>
+      </div>
+    </div>
   </div>
   <div data-r="status"><span data-r="msg">Loading…</span><span data-r="synced"></span></div>
-  <div data-r="toast">Pencil draws · one finger scrolls · two fingers zoom</div>
+  <div data-r="toast">Pencil writes · a finger turns pages and scrolls · two fingers zoom</div>
   <div data-r="ptoast" role="status"><span data-r="ptoastMsg"></span><button data-r="ptoastUndo">Undo</button></div>
   <div data-r="selbar" role="status" hidden><span data-r="selMsg"></span><button data-r="selRemove" class="ie-danger-txt">Remove</button><button data-r="selClear">Cancel</button></div>
-  <div data-r="opts" role="dialog" aria-label="Pen options" hidden><div class="ie-lab" data-r="optsLab"></div>
-    <div class="ie-sws" data-r="optsColours"></div><div class="ie-lab ie-thl">thickness</div><div class="ie-ths" data-r="optsSizes"></div></div>
+  <div data-r="opts" class="ie-pill" role="toolbar" aria-label="Pen options" hidden>
+    <div class="ie-kinds" data-r="optsKinds"></div><span class="ie-psep" data-r="optsSep1"></span>
+    <div class="ie-ths" data-r="optsSizes"></div><span class="ie-psep" data-r="optsSep2"></span>
+    <div class="ie-sws" data-r="optsColours"></div></div>
   <div data-r="scrim" hidden></div>
   <div data-r="menu" role="menu" hidden></div>
   <div data-r="dialog" role="dialog" aria-modal="true" hidden><b data-r="dlgTitle"></b><p data-r="dlgText"></p>
@@ -68,12 +79,19 @@ const HTML = `
   <div data-r="removed" role="dialog" aria-label="Removed pages" hidden><div class="ie-row"><b data-r="removedTitle">Removed pages</b>
     <button data-r="removedClose">Close</button></div><div data-r="removedList"></div></div>`;
 
-// mountInkEditor(root, {docId, page, api, thumb(k, w), onPage(n), onClose(changed)}) -> {close, flush}
-// api: base URL of the edit routes ("/ui/api"); thumb: URL of a page image for the filmstrip.
+// mountInkEditor(root, opts) -> {close, destroy, flush, go(n), slots: {tags}}
+// opts: docId, page, api (base URL of the edit routes, "/ui/api"), thumb(k, w) (a page image for the
+// filmstrip), unified (the one-screen reader: ‹ goes back to the folder, ⋯ always there; else the
+// phone's full-screen editor with Done), pen (open with a pen picked, ?edit=1), title, path,
+// pdf (a promise of the document's pdf.js PDFDocumentProxy: the page image shown at once),
+// reloadPdf() (a fresh one after pages moved), onPage(n), onClose(changed), onBack(), onInfo({pages}),
+// onSaved(), onDownload("pdf" | "rmdoc").
 export function mountInkEditor(root, opts) {
   const { docId, api, thumb, onPage, onClose } = opts;
+  const unified = !!opts.unified;
   let n = Math.max(1, opts.page || 1);
   root.classList.add("ink-ed");
+  root.classList.toggle("unified", unified);
   root.innerHTML = HTML;
   const $ = (r) => root.querySelector(`[data-r="${r}"]`);
   const base = $("base"), live = $("live"), pageEl = $("page"), wrap = $("wrap"), textBox = $("textBox");
@@ -83,17 +101,22 @@ export function mountInkEditor(root, opts) {
 
   let view = null, mode = "";
   // pens (mockup 2026-12-22, Mike: "looks good"): three pen slots + highlighter, kept per browser.
-  // A slot's c (colour name) null = Mike's own pen colour; s = fine | normal | bold.
+  // A slot's c (colour name) null = Mike's own pen colour; s = fine | normal | bold. The toolbar has
+  // one pen; the options pill under the bar picks the slot, its size and its colour (mockup v2).
   const PREFS = "rmEdit.pens.v1";
   const prefs = (() => {
-    const d = { slots: [{ c: null, s: "normal" }, { c: "blue", s: "normal" }, { c: "red", s: "normal" }], hl: { s: "normal" }, tool: "pen1" };
+    const d = { slots: [{ c: null, s: "normal" }, { c: "blue", s: "normal" }, { c: "red", s: "normal" }], hl: { s: "normal" }, tool: "pen1", pen: "pen1" };
     try { const j = JSON.parse(localStorage.getItem(PREFS) || "null"); if (j && Array.isArray(j.slots) && j.slots.length === 3) return { ...d, ...j }; } catch (e) { /* defaults */ }
     return d;
   })();
   const savePrefs = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch (e) { /* private mode */ } };
   const DRAW = { pen1: 0, pen2: 1, pen3: 2, hl: "hl" };
   const isDraw = (t) => Object.prototype.hasOwnProperty.call(DRAW, t);
-  let tool = isDraw(prefs.tool) || ["erase", "text", "check"].includes(prefs.tool) ? prefs.tool : "pen1";
+  const isPen = (t) => t === "pen1" || t === "pen2" || t === "pen3";
+  const lastPen = () => (isPen(prefs.pen) ? prefs.pen : "pen1");
+  // the tool a pen-down in read picks up: the last one written with
+  const writeTool = () => (isDraw(prefs.tool) || ["erase", "text", "check"].includes(prefs.tool) ? prefs.tool : lastPen());
+  let tool = opts.pen === false || (unified && !opts.pen) ? "read" : writeTool();
   let zoom = 1, scale = 1, dpr = 1;
   let redoStack = [];           // what undo took back: local changes, or {kind: "resave", sent} of an undone save
   let penSeen = false;          // a Pencil was used: one finger scrolls instead of drawing
@@ -107,33 +130,67 @@ export function mountInkEditor(root, opts) {
   let pagesRev = 0;             // bumped by every page add/remove/restore: thumbnails moved
   let pageBusy = false;
   let sel = new Set(), anchor = 0; // thumbnails picked with shift-/⌘-click (Mac filmstrip)
+  // the page before its ink lands: the PDF page image, or (a page saved in this visit) its last strokes
+  let pdfP = opts.pdf || null, pageCount = 0, bgImg = null, bgTok = 0, ghost = null;
+  const seen = new Map();       // n -> the view after the last save here (the PDF is older than that)
+  let inkTimer = 0, loadingN = 0, penInfo = null;
+  let failedLoad = false;       // the page's ink did not load (Retry); new strokes still wait
+  let sideOn = typeof prefs.side === "boolean" ? prefs.side : (root.clientWidth || window.innerWidth) >= 900;
 
   const url = (k = n) => `${api}/edit/docs/${encodeURIComponent(docId)}/pages/${k}`;
   const setStatus = (s) => { $("msg").textContent = s; };
   const changes = () => added.length + erased.size + texts.length;
+  const count = () => (view ? view.page_count : pageCount);
 
   function showSaved() {
     const el = $("saved");
     const c = changes();
-    const s = !view || !view.editable ? "" : state === "error" ? "Not saved" : state === "saving" ? "Saving…"
-      : c ? "Editing" : state === "saved" ? "Saved ✓" : "";
+    const s = view && !view.editable ? "" : state === "error" ? "Not saved" : state === "saving" ? "Saving…"
+      : c ? (view ? "Editing" : "Waiting for the page ink") : state === "saved" ? "Saved ✓" : "";
     el.querySelector(".ie-st").textContent = s;
-    el.className = state === "error" ? "err" : state === "saved" && !c ? "ok" : s ? "busy" : "";
+    el.className = state === "error" ? "err" : state === "saved" && !c ? "ok" : s ? "busy" : view && view.editable ? "ok" : "";
     el.title = state === "error" ? "Not saved: " + lastError : s ? s + " · saves by itself a moment after you lift the pen" : "";
   }
   function refreshButtons() {
     $("undo").disabled = undoStack.length === 0 || saver.busy || undoing;
     $("redo").disabled = redoStack.length === 0 || saver.busy || undoing;
-    for (const r of ["prev", "back"]) $(r).disabled = !view || n <= 1;
-    for (const r of ["next", "fwd"]) $(r).disabled = !view || n >= view.page_count;
+    const c = count();
+    for (const r of ["prev", "back"]) $(r).disabled = n <= 1;
+    for (const r of ["next", "fwd"]) $(r).disabled = !c || n >= c;
+    // the eraser and ☑ work on the page's strokes: greyed until they land
+    for (const r of ["toolErase", "check"]) {
+      $(r).disabled = !view;
+      $(r).title = view ? $(r).dataset.title || $(r).title : "Loading the page ink…";
+    }
     showSaved();
   }
+  for (const r of ["toolErase", "check"]) $(r).dataset.title = $(r).title;
   function idleStatus() {
     if (state === "error") { setStatus("Could not save: " + lastError + " Trying again…"); return; }
-    setStatus(view ? view.strokes.length + " strokes" + (view.editable ? " · saves by itself · ⌘Z undoes" : " · read-only") : "");
+    const mac = mode === "mac" ? " · ⌘Z undo · Esc read" : "";
+    if (!view) {
+      if (failedLoad) setStatus("Page " + n + " ink did not load." + (changes() ? " Your new strokes are kept." : ""));
+      else setStatus(tool === "read" ? "Reading · loading the ink for this page…" : "Writing · new strokes save once the page ink arrives");
+      return;
+    }
+    const k = view.strokes.length + " strokes";
+    if (!view.editable) setStatus(k + " · read-only");
+    else if (tool === "read") setStatus("Reading · " + k + " · pick a pen to write");
+    else setStatus(k + " · saves by itself" + mac);
   }
   function touched() {  // a change: save once the pen rests
     state = "dirty"; saver.poke(); refreshButtons(); idleStatus();
+  }
+  // title, path, page N of M: from the page view, or before it lands from the document and the PDF
+  let toldPages = 0;
+  function heads() {
+    const c = count();
+    $("title").textContent = view ? view.title : opts.title || "";
+    const path = view ? view.path : opts.path || "";
+    $("sub").textContent = (mode === "phone" ? (path.split(" / ").pop() || "") : path) + (c ? " · page " + n + " of " + c : "");
+    $("pageNo").textContent = c ? n + "/" + c : String(n);
+    $("pageBtn").hidden = !(unified || canPages());
+    if (c && c !== toldPages) { toldPages = c; if (opts.onInfo) opts.onInfo({ pages: c }); }
   }
 
   // --- layout -------------------------------------------------------------------------------
@@ -147,21 +204,31 @@ export function mountInkEditor(root, opts) {
       mode = m;
       // the tools live in the header on mac/ipad, in the bottom dock (grid row 4) on the phone
       if (m === "phone") root.appendChild($("tools")); else $("toolsHome").appendChild($("tools"));
+      applySide();
     }
+  }
+  // ▯: the filmstrip beside the page, or the page alone at full width (remembered)
+  function applySide() {
+    root.classList.toggle("side", sideOn && mode !== "phone");
+    $("side").classList.toggle("on", sideOn); $("side").setAttribute("aria-pressed", String(sideOn));
   }
   function layout() {
     pickMode();
-    const pad = mode === "ipad" ? 0 : mode === "phone" ? 20 : 36;
+    const pad = mode === "phone" ? 20 : 36;
     const avail = Math.max(200, wrap.clientWidth - pad);
-    // mac: the page at reading size (≤ 760 px), zoomed = as wide as the window allows; iPad/phone:
-    // the width of the screen, zoomed by pinch or ⤢ (the wrap scrolls; nothing else grows)
-    const w = Math.round(mode === "mac" ? (zoom > 1 ? avail : Math.min(avail, 760)) : avail * zoom);
+    // mac: the page at reading size (≤ 760 px wide, the whole page in view), zoomed = as wide as the
+    // window allows; iPad/phone: the width of the screen, zoomed by pinch (the wrap scrolls)
+    const fit = Math.min(avail, 760, Math.max(420, (wrap.clientHeight - 24) * PW / PH));
+    const w = Math.round(mode === "mac" ? (zoom > 1 ? avail : fit) : mode === "ipad" ? Math.max(200, wrap.clientWidth - 16) * zoom : avail * zoom);
+    const resized = Math.round(w * dpr) !== base.width;
     scale = w / PW;
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     pageEl.style.width = w + "px";
     pageEl.style.height = Math.round(PH * scale) + "px";
     for (const c of [base, live]) { c.width = Math.round(w * dpr); c.height = Math.round(PH * scale * dpr); }
     redraw();
+    if (resized && !view && !ghost) drawBg(n);  // the PDF image again at the new size (sharp)
+    placeOpts();
   }
   function toPage(ev) {
     const r = live.getBoundingClientRect();
@@ -187,8 +254,9 @@ export function mountInkEditor(root, opts) {
   }
   const CSS = { black: "rgb(0,0,0)", gray: "rgb(144,144,144)", blue: "rgb(78,105,201)", red: "rgb(179,62,57)", green: "rgb(0,255,0)" };
   function looks(st) {  // {c, w, o} of a stroke in style st, as rm-pages will write it
-    const pen = (view && view.pen) || { c: "rgb(0,0,0)", w: 3.6, o: 1 };
-    const sty = (view && view.styles) || {};
+    const v = view || penInfo;  // before this page's ink lands: Mike's pen as the last page had it
+    const pen = (v && v.pen) || { c: "rgb(0,0,0)", w: 3.6, o: 1 };
+    const sty = (v && v.styles) || {};
     const f = (st && st.s && sty.sizes && sty.sizes[st.s]) || ({ fine: 0.6, bold: 1.6 }[st && st.s] || 1);
     if (st && st.t === "highlighter") {
       const h = sty.highlighter || { c: "rgb(251,247,25)", w: 15, o: 0.3 };
@@ -200,25 +268,53 @@ export function mountInkEditor(root, opts) {
   function penSeg(pts, st) { return { ...looks(st), p: pts }; }
   const xy = (p) => { const o = []; for (let i = 0; i < p.length; i += 3) o.push(p[i], p[i + 1]); return o; };
   const baselineFor = (y) => Math.ceil((y - RULE / 2) / RULE - 1e-6) * RULE;  // rm-pages edit.rebuild's rule
+  function rules() {  // the notebooks' "Lines small" rules, faint
+    bctx.globalAlpha = 1; bctx.strokeStyle = "#e4e4e4"; bctx.lineWidth = 1 / scale;
+    for (let y = RULE; y < PH; y += RULE) { bctx.beginPath(); bctx.moveTo(-OX, y); bctx.lineTo(OX, y); bctx.stroke(); }
+  }
   function redraw() {
     for (const c of [bctx, lctx]) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, base.width, base.height); setT(c); c.lineCap = "round"; c.lineJoin = "round"; }
-    if (view && view.pdf_page === null) {  // the notebooks' "Lines small" rules, faint
-      bctx.globalAlpha = 1; bctx.strokeStyle = "#e4e4e4"; bctx.lineWidth = 1 / scale;
-      for (let y = RULE; y < PH; y += RULE) { bctx.beginPath(); bctx.moveTo(-OX, y); bctx.lineTo(OX, y); bctx.stroke(); }
+    const v = view || ghost;
+    if (!v && bgImg) {  // the PDF page until the strokes land, at the same place and size
+      bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.globalAlpha = 1;
+      bctx.drawImage(bgImg, 0, 0, base.width, base.height); setT(bctx);
     }
-    if (!view) return;
-    for (const s of view.strokes) {
-      if (!erased.has(s.id)) { for (const g of s.seg) drawSeg(bctx, g); continue; }
-      // erased, not saved yet: faint, in a dashed red outline
-      for (const g of s.seg) drawSeg(bctx, { ...g, o: 0.18 });
-      const [bx, by, bw, bh] = s.box;
-      bctx.globalAlpha = 1; bctx.strokeStyle = "#ef4444"; bctx.lineWidth = 1.5 / scale; bctx.setLineDash([5 / scale, 4 / scale]);
-      bctx.strokeRect(bx - 4, by - 4, bw + 8, bh + 8); bctx.setLineDash([]);
+    if (!v || v.pdf_page === null) rules();
+    if (v) {
+      for (const s of v.strokes) {
+        if (!erased.has(s.id)) { for (const g of s.seg) drawSeg(bctx, g); continue; }
+        // erased, not saved yet: faint, in a dashed red outline
+        for (const g of s.seg) drawSeg(bctx, { ...g, o: 0.18 });
+        const [bx, by, bw, bh] = s.box;
+        bctx.globalAlpha = 1; bctx.strokeStyle = "#ef4444"; bctx.lineWidth = 1.5 / scale; bctx.setLineDash([5 / scale, 4 / scale]);
+        bctx.strokeRect(bx - 4, by - 4, bw + 8, bh + 8); bctx.setLineDash([]);
+      }
     }
     for (const a of added) drawSeg(bctx, a.seg);
     bctx.globalAlpha = 1; bctx.fillStyle = "#1d4ed8"; bctx.font = "40px 'Bradley Hand', 'Segoe Print', 'Comic Sans MS', cursive";
     for (const t of texts) t.s.split("\n").forEach((row, i) => bctx.fillText(row, t.x, baselineFor(t.y) + i * 2 * RULE));
     bctx.globalAlpha = 1;
+  }
+  // the page image from the PDF (pdf.js), drawn once at the canvas's size; a newer call wins
+  async function drawBg(k) {
+    if (!pdfP) return;
+    const tok = ++bgTok;
+    try {
+      const doc = await pdfP;
+      if (tok !== bgTok || closed) return;
+      if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount); return; } }
+      if (k !== n || view || ghost) return;
+      const pg = await doc.getPage(k);
+      const W = base.width, H = base.height;
+      const vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: W / vp0.width });
+      const c = document.createElement("canvas"); c.width = W; c.height = H;
+      const cx = c.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
+      await pg.render({ canvasContext: cx, viewport: vp }).promise;
+      if (tok !== bgTok || k !== n || view || ghost || closed) return;
+      bgImg = c; redraw();
+      // the neighbours' data ahead of time (range requests), so paging stays instant
+      for (const m of [k + 1, k - 1]) if (m >= 1 && m <= doc.numPages) doc.getPage(m).catch(() => {});
+    } catch (e) { /* no image: the ruled page until the strokes land */ }
   }
 
   // --- input: Pencil / finger / mouse -------------------------------------------------------
@@ -227,10 +323,10 @@ export function mountInkEditor(root, opts) {
   // a quick tap with two fingers undoes, with three redoes (GoodNotes / Procreate habit)
   let tap = null;  // {t0, max, moved, from: pointerId -> [x, y]}
   live.addEventListener("pointerdown", (ev) => {
-    if (!view) return;
-    if (opened) hideOpts();
-    if (ev.pointerType === "touch" && (penSeen || touches.size > 0 || (cur && cur.touch))) {
-      if (!tap || (touches.size === 0 && !(cur && cur.touch))) tap = { t0: cur && cur.touch ? cur.t0 : Date.now(), max: 0, moved: false, from: new Map() };
+    // a finger: a gesture (scroll, pinch, swipe a page, two/three-finger tap) when reading, once a
+    // Pencil was seen, or as the second finger of a pinch; else it writes (an iPad without a Pencil)
+    if (ev.pointerType === "touch" && (tool === "read" || penSeen || touches.size > 0 || (cur && cur.touch))) {
+      if (!tap || (touches.size === 0 && !(cur && cur.touch))) tap = { t0: cur && cur.touch ? cur.t0 : Date.now(), max: 0, moved: false, from: new Map(), last: null };
       if (cur && cur.touch) { touches.set(cur.id, cur.at); tap.from.set(cur.id, cur.at0); cur = null; redraw(); }  // 2nd finger: a gesture, not a stroke
       touches.set(ev.pointerId, [ev.clientX, ev.clientY]);
       tap.from.set(ev.pointerId, [ev.clientX, ev.clientY]);
@@ -238,11 +334,18 @@ export function mountInkEditor(root, opts) {
       startGesture();
       return;
     }
-    if (ev.pointerType === "pen") penSeen = true;
-    else if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    if (ev.pointerType === "pen") {
+      penSeen = true;
+      // the Pencil on the page writes, whatever tool is picked: from read, the last pen
+      if (tool === "read") setTool(writeTool());
+    } else if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    if (tool === "read") return;  // a mouse reading: nothing to draw
     ev.preventDefault();
-    if (failedLoad || !view) { setStatus("Page " + n + " is not loaded: Retry first."); return; }
-    if (!view.editable) { setStatus(READ_ONLY); return; }
+    if (!view) {
+      // the strokes are not here yet: the pen and T write now (kept, saved once they land);
+      // the eraser and ☑ need the strokes
+      if (!isDraw(tool) && tool !== "text") { setStatus("The page ink is still loading: the eraser and ☑ work once it lands."); return; }
+    } else if (!view.editable) { setStatus(READ_ONLY); return; }
     if (undoing) return;
     try { live.setPointerCapture(ev.pointerId); } catch (e) { /* a pointer the browser no longer tracks */ }
     saver.cancel();  // no save while the pen is down
@@ -280,10 +383,19 @@ export function mountInkEditor(root, opts) {
   }
   function endPointer(ev) {
     if (touches.has(ev.pointerId)) {
+      const end = touches.get(ev.pointerId), from = tap && tap.from.get(ev.pointerId);
       touches.delete(ev.pointerId);
       if (touches.size === 0) {
         gesture = null;
-        if (tap && !tap.moved && Date.now() - tap.t0 < 400) { if (tap.max === 2) undo(); else if (tap.max === 3) redo(); }
+        const quick = tap && Date.now() - tap.t0 < 400;
+        if (tap && !tap.moved && quick) {
+          if (tap.max === 2) undo(); else if (tap.max === 3) redo();
+          else if (tap.max === 1 && tool === "read" && mode === "ipad") toggleBars();  // a tap shows/hides the bars
+        } else if (tap && tap.moved && tap.max === 1 && zoom === 1 && from && end) {
+          // one finger, clearly sideways: the next / previous page
+          const step = swipeStep(end[0] - from[0], end[1] - from[1], 1);
+          if (step) go(n + step);
+        }
         tap = null;
       } else startGesture();
       return;
@@ -416,7 +528,7 @@ export function mountInkEditor(root, opts) {
         body: JSON.stringify({ edit_id: h.editId }) });
       const j = await r.json().catch(() => ({}));
       undoStack.pop();
-      if (r.ok) { changed = true; if (h.sent) redoStack.push({ kind: "resave", sent: h.sent }); await load(); state = "saved"; setStatus("Undone."); }
+      if (r.ok) { changed = true; if (h.sent) redoStack.push({ kind: "resave", sent: h.sent }); await load(); if (view) seen.set(n, view); state = "saved"; setStatus("Undone."); }
       else if (r.status === 409) { await load(); setStatus("Can't undo that: the page changed on the tablet since."); }
       else setStatus("Undo failed: " + (j.error || "HTTP " + r.status));
     } catch (e) { setStatus("Undo failed: " + e.message); }
@@ -438,70 +550,97 @@ export function mountInkEditor(root, opts) {
     }
     redraw(); touched();
   }
-  const TOOLS = [["toolPen", "pen1"], ["pen2", "pen2"], ["pen3", "pen3"], ["hl", "hl"], ["toolErase", "erase"], ["toolText", "text"], ["check", "check"]];
-  let opened = null;  // the tool whose options are showing
+  const TOOLS = [["toolRead", "read"], ["toolPen", "pen"], ["hl", "hl"], ["toolErase", "erase"], ["toolText", "text"], ["check", "check"]];
+  let opened = null;  // the tool whose options pill is showing
   function setTool(t, keep) {
+    const was = tool;
     tool = t;
-    for (const [r, name] of TOOLS) { $(r).classList.toggle("on", name === t); $(r).setAttribute("aria-pressed", String(name === t)); }
-    if (!keep) { prefs.tool = t; savePrefs(); }
-    if (opened && opened !== t) hideOpts();
-  }
-  // each pen button shows its colour and width
-  function swatches() {
     for (const [r, name] of TOOLS) {
-      if (!isDraw(name)) continue;
-      const st = name === "hl" ? { t: "highlighter", s: prefs.hl.s } : { c: prefs.slots[DRAW[name]].c, s: prefs.slots[DRAW[name]].s };
-      const lk = looks(st), sw = $(r).querySelector(".ie-sw");
-      sw.style.background = lk.c;
-      sw.style.height = (name === "hl" ? 4 : { fine: 2, normal: 3, bold: 5 }[st.s] || 3) + "px";
+      const on = name === t || (name === "pen" && isPen(t));
+      $(r).classList.toggle("on", on); $(r).setAttribute("aria-pressed", String(on));
+    }
+    if (!keep && t !== "read") { prefs.tool = t; if (isPen(t)) prefs.pen = t; savePrefs(); }
+    root.classList.toggle("reading", t === "read");
+    if (isDraw(t)) showOpts(t); else hideOpts();
+    swatches();
+    if (t !== "read" && was === "read" && $("toast")) $("toast").style.opacity = "0";
+    // a pen before the reading prefetch: fetch the strokes now
+    if (t !== "read" && !view && !failedLoad && !loadingN && inkTimer) { clearTimeout(inkTimer); inkTimer = 0; load(); }
+    idleStatus();
+  }
+  // the pen and highlighter buttons show their colour and width
+  function swatches() {
+    const pen = isPen(tool) ? tool : lastPen(), sl = prefs.slots[DRAW[pen]];
+    for (const [r, st, h] of [["toolPen", { c: sl.c, s: sl.s }, { fine: 2, normal: 3, bold: 5 }[sl.s] || 3], ["hl", { t: "highlighter", s: prefs.hl.s }, 4]]) {
+      const sw = $(r).querySelector(".ie-sw");
+      sw.style.background = looks(st).c; sw.style.height = h + "px";
     }
   }
-  // tap the tool you are using again: its colours (pens) and thicknesses
+  // the options pill (mockup v2, Goodnotes style): under the bar while a pen or the highlighter is
+  // picked: which of the three pens, its size, its colour (pens); the highlighter's size
   function hideOpts() { $("opts").hidden = true; opened = null; }
   function showOpts(t) {
-    const box = $("opts"), hl = t === "hl", sl = hl ? prefs.hl : prefs.slots[DRAW[t]];
+    const hl = t === "hl", sl = hl ? prefs.hl : prefs.slots[DRAW[t]];
     opened = t;
-    $("optsLab").textContent = hl ? "Highlighter" : "Pen " + (DRAW[t] + 1) + " · colour";
-    const cs = $("optsColours"); cs.textContent = ""; cs.hidden = hl;
+    const ks = $("optsKinds"); ks.textContent = "";
+    for (const k of hl ? [] : ["pen1", "pen2", "pen3"]) {
+      const b = document.createElement("button"); b.className = "ie-k" + (k === t ? " on" : ""); b.dataset.kind = k;
+      const i = DRAW[k], ps = prefs.slots[i];
+      b.title = "Pen " + (i + 1) + (i === 0 ? " · your tablet pen" : "") + " (" + (i + 1) + ")"; b.setAttribute("aria-label", "Pen " + (i + 1));
+      b.innerHTML = '<span class="ie-ic">' + ["✎", "✒", "✏"][i] + "</span><i></i>";
+      b.querySelector("i").style.background = looks({ c: ps.c, s: ps.s }).c;
+      b.onclick = () => setTool(k);
+      ks.append(b);
+    }
+    ks.hidden = $("optsSep1").hidden = hl;
+    const zs = $("optsSizes"); zs.textContent = "";
+    for (const z of ["fine", "normal", "bold"]) {
+      const b = document.createElement("button"); b.className = "ie-th" + (sl.s === z ? " on" : ""); b.dataset.size = z;
+      b.title = z === "normal" ? (hl ? "normal" : "your pen's width") : z; b.setAttribute("aria-label", "Size " + z);
+      const i = document.createElement("i"); const d = { fine: 5, normal: 9, bold: 13 }[z] + "px"; i.style.width = i.style.height = d; b.append(i);
+      b.onclick = () => { sl.s = z; savePrefs(); swatches(); showOpts(t); };
+      zs.append(b);
+    }
+    const cs = $("optsColours"); cs.textContent = "";
+    cs.hidden = $("optsSep2").hidden = hl;
     if (!hl) {
       // pen 1's black is your own tablet pen (same tool and width as the tablet strokes)
       for (const c of [DRAW[t] === 0 ? null : "black", "gray", "blue", "red", "green"]) {
         const b = document.createElement("button"); b.className = "ie-s" + (sl.c === c ? " on" : ""); b.dataset.colour = c || "mine";
-        b.title = c ? c : "your tablet pen"; b.setAttribute("aria-label", b.title);
+        b.title = c ? c : "your tablet pen"; b.setAttribute("aria-label", "Colour " + b.title);
         const i = document.createElement("i"); i.style.background = looks(c ? { c } : {}).c; b.append(i);
         b.onclick = () => { sl.c = c; savePrefs(); swatches(); showOpts(t); };
         cs.append(b);
       }
     }
-    const zs = $("optsSizes"); zs.textContent = "";
-    for (const z of ["fine", "normal", "bold"]) {
-      const b = document.createElement("button"); b.className = "ie-th" + (sl.s === z ? " on" : ""); b.dataset.size = z;
-      b.title = z === "normal" ? (hl ? "normal" : "your pen's width") : z; b.setAttribute("aria-label", b.title);
-      const i = document.createElement("i"); i.style.height = { fine: 2, normal: 4, bold: 7 }[z] + "px"; b.append(i);
-      b.onclick = () => { sl.s = z; savePrefs(); swatches(); showOpts(t); };
-      zs.append(b);
-    }
-    box.hidden = false;
+    $("opts").hidden = false;
+    placeOpts();
+  }
+  function placeOpts() {
+    const box = $("opts");
+    if (box.hidden) return;
     if (mode === "phone") { box.style.left = box.style.top = ""; return; }
-    const r = $(TOOLS.find(([, nm]) => nm === t)[0]).getBoundingClientRect();
-    if (root.classList.contains("dock-l")) { box.style.left = (r.right + 8) + "px"; box.style.top = Math.max(8, r.top) + "px"; }
-    else if (root.classList.contains("dock-r")) { box.style.left = (r.left - box.offsetWidth - 8) + "px"; box.style.top = Math.max(8, r.top) + "px"; }
-    else { box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8)) + "px"; box.style.top = (r.bottom + 6) + "px"; }
+    // centred under the tools, inside the window, just below the bar
+    const r = $("tools").getBoundingClientRect(), hb = root.querySelector("header").getBoundingClientRect();
+    const w = box.offsetWidth;
+    box.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)) + "px";
+    box.style.top = (hb.bottom + 8) + "px";
   }
-  for (const [r, name] of TOOLS) {
-    $(r).onclick = () => {
-      if (isDraw(name) && tool === name) { if (opened === name) hideOpts(); else showOpts(name); return; }
-      setTool(name);
-    };
-  }
+  $("toolRead").onclick = () => setTool("read");
+  $("toolPen").onclick = () => { if (!isPen(tool)) setTool(lastPen()); };
+  $("hl").onclick = () => setTool("hl");
+  $("toolErase").onclick = () => setTool("erase");
+  $("toolText").onclick = () => setTool("text");
+  $("check").onclick = () => setTool("check");
   $("undo").onclick = undo;
   $("redo").onclick = redo;
-  $("done").onclick = () => close();
-  $("zoom").onclick = () => {
-    zoom = zoom === 1 ? 2 : 1;
-    $("zoom").classList.toggle("on", zoom > 1); $("zoom").setAttribute("aria-pressed", String(zoom > 1));
-    layout();
-  };
+  // ‹: back to the folder (the one-screen reader); Done: close the phone's editor
+  $("done").onclick = () => (unified ? back() : close());
+  if (!unified) { $("done").textContent = "Done"; $("done").className = ""; $("done").title = "Back to reading (Esc)"; $("done").setAttribute("aria-label", "Done"); }
+  $("side").onclick = () => { sideOn = !sideOn; prefs.side = sideOn; savePrefs(); applySide(); layout(); strip(); };
+  function toggleZoom() { zoom = zoom === 1 ? 2 : 1; layout(); }
+  // iPad reading: a tap hides the bars (the page alone), another brings them back
+  function toggleBars() { root.classList.toggle("bare"); hideOpts(); layout(); }
   for (const [r, d] of [["prev", -1], ["back", -1], ["next", 1], ["fwd", 1]]) $(r).onclick = () => go(n + d);
   // hold E: the eraser while the key is down, back to the tool it replaced when it comes up
   let holdE = null;
@@ -513,6 +652,7 @@ export function mountInkEditor(root, opts) {
   });
   listen(document, "keydown", (ev) => {
     if (ev.target === textBox) return;
+    if (ev.target && ev.target.closest && ev.target.closest("input, textarea, select")) return;  // the tag field
     const mod = ev.metaKey || ev.ctrlKey;
     if (mod && (ev.key === "z" || ev.key === "Z") && ev.shiftKey) { ev.preventDefault(); redo(); }
     else if (mod && ev.key === "z") { ev.preventDefault(); undo(); }
@@ -520,12 +660,12 @@ export function mountInkEditor(root, opts) {
     else if (mod && ev.shiftKey && (ev.key === "N" || ev.key === "n")) { ev.preventDefault(); if (canPages()) addPage(n, "after"); }
     else if (mod && ev.key === "Backspace") { ev.preventDefault(); if (canPages()) { if (sel.size > 1) removeMany([...sel]); else removePage(n); } }
     else if (mod) return;
-    else if (ev.key === "Escape") { if (opened) hideOpts(); else if (!dismiss()) close(); }
+    else if (ev.key === "Escape") { if (dismiss()) return; if (tool !== "read") setTool("read"); else if (!unified) close(); }
     else if (ev.key === "p" || ev.key === "1") setTool("pen1");
     else if (ev.key === "2") setTool("pen2");
     else if (ev.key === "3") setTool("pen3");
     else if (ev.key === "h") setTool("hl");
-    else if (ev.key === "e") { if (!ev.repeat) { holdE = { at: Date.now(), prev: tool === "erase" ? prefs.tool : tool }; setTool("erase", true); } }
+    else if (ev.key === "e") { if (!ev.repeat && view) { holdE = { at: Date.now(), prev: tool === "erase" ? writeTool() : tool }; setTool("erase", true); } }
     else if (ev.key === "t") setTool("text");
     else if (ev.key === "ArrowLeft" && !$("prev").disabled) go(n - 1);
     else if (ev.key === "ArrowRight" && !$("next").disabled) go(n + 1);
@@ -535,18 +675,12 @@ export function mountInkEditor(root, opts) {
     if (retry) { const r = document.createElement("button"); r.dataset.r = "retry"; r.textContent = "Retry"; r.onclick = retry; b.append(" ", r); }
   }
   // a GET that gives up: over the slow link home a dropped connection otherwise left "Loading page 43…" forever (2026-12-27)
-  // the page did not load: the old page stays dimmed under the message and takes no ink
-  let failedLoad = false;
-  function loadFailed(why, keep) {
-    failedLoad = true; $("wrap").classList.add("ie-stale");
-    if (view) {
-      $("pageNo").textContent = n + "/" + view.page_count;
-      $("sub").textContent = (mode === "phone" ? (view.path.split(" / ").pop() || "") : view.path) + " · page " + n + " of " + view.page_count;
-      strip();
-    }
-    setStatus("Page " + n + " did not load.");
-    banner("Page " + n + " did not load: " + why + ".", () => { banner(""); load(keep); });
-    refreshButtons();
+  // the ink did not load: the page image stays, new strokes stay on it (saved after Retry)
+  function loadFailed(why) {
+    failedLoad = true;
+    heads(); strip();
+    banner("Page " + n + " ink did not load: " + why + "." + (changes() ? " Your new strokes are kept." : ""), () => { banner(""); load(); });
+    refreshButtons(); idleStatus();
   }
   async function getJSON(u, ms = LOAD_TIMEOUT_MS) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
@@ -560,10 +694,28 @@ export function mountInkEditor(root, opts) {
       : "the connection home dropped";
   }
   async function go(m) {
-    if (changes() && !(await saver.flush())) { banner("This page is not saved yet. Trying again; turn the page once it says Saved."); return; }
-    n = m; undoStack = []; redoStack = []; state = "idle";
+    const c = count();
+    if (m < 1 || (c && m > c) || m === n) return;
+    if (changes() && !(await saver.flush())) {
+      banner(view ? "This page is not saved yet. Trying again; turn the page once it says Saved."
+        : "This page's ink has not loaded yet; your strokes save once it does. Turn the page after that.");
+      return;
+    }
+    enterPage(m);
     if (onPage) onPage(n);
-    load();
+  }
+  // show page m at once (the PDF image, or its last strokes saved here), its ink after INK_DELAY_MS
+  // (at once while writing, or with now); returns the ink load when now
+  function enterPage(m, now) {
+    n = m; view = null; bgImg = null; ghost = seen.get(m) || null;
+    added = []; erased = new Set(); texts = []; undoStack = []; redoStack = []; state = "idle";
+    failedLoad = false; banner(""); cur = null;
+    clearTimeout(inkTimer); inkTimer = 0; loadingN = 0;
+    heads(); redraw(); strip(); refreshButtons(); idleStatus();
+    if (!ghost) drawBg(m);
+    if (now) return load();
+    inkTimer = setTimeout(() => { inkTimer = 0; load(); }, tool === "read" ? INK_DELAY_MS : 0);
+    return Promise.resolve(true);
   }
   // Filmstrip images: each one is rendered on demand by rm-pages (~1-2 s), so asking for all of a
   // 50-page notebook at once left the strip blank for ~10 s. Load only thumbnails in or near view,
@@ -595,10 +747,11 @@ export function mountInkEditor(root, opts) {
     };
   })();
   function strip() {
-    if (mode !== "mac" || !view || !thumb) return;
-    const s = $("strip");
-    if (+s.dataset.count !== view.page_count) {
-      s.dataset.count = view.page_count; s.textContent = "";
+    const total = count();
+    if (mode === "phone" || !sideOn || !total || !thumb) return;
+    const s = $("strip"), key = total + (canPages() ? "+" : "");
+    if (s.dataset.count !== key) {
+      s.dataset.count = key; s.textContent = "";
       thumbs.reset();
       clearSel();
       const pages = canPages();
@@ -607,7 +760,7 @@ export function mountInkEditor(root, opts) {
         b.title = "Add a blank page here"; b.setAttribute("aria-label", "Add a page " + where + " page " + k);
         b.onclick = () => addPage(k, where); s.append(b);
       };
-      for (let k = 1; k <= view.page_count; k++) {
+      for (let k = 1; k <= total; k++) {
         if (pages && k > 1) slot(k, "before");
         const a = document.createElement("a"); a.href = "#"; a.dataset.n = k;
         a.onclick = (e) => {
@@ -625,7 +778,7 @@ export function mountInkEditor(root, opts) {
       if (pages) {
         const b = document.createElement("button"); b.className = "ie-new"; b.dataset.r = "newTile";
         b.title = "Add a page at the end"; b.innerHTML = "<b>+</b><span>new</span>";
-        b.onclick = () => addPage(view.page_count, "after"); s.append(b);
+        b.onclick = () => addPage(count(), "after"); s.append(b);
       }
     }
     for (const a of s.querySelectorAll("a")) a.classList.toggle("cur", +a.dataset.n === n);
@@ -633,32 +786,36 @@ export function mountInkEditor(root, opts) {
   }
 
   // --- server -------------------------------------------------------------------------------
-  // keep: the changes not saved yet stay (erasures of strokes that are gone are dropped)
-  async function load(keep) {
-    setStatus("Loading page " + n + "…");
+  // page n's strokes. Changes not saved yet stay (strokes drawn before they landed get Mike's pen;
+  // erasures of strokes that are gone are dropped)
+  async function load() {
+    clearTimeout(inkTimer); inkTimer = 0;
     const want = n;
+    loadingN = n;
+    if (!view) idleStatus();
     let r, j;
     try { ({ r, j } = await getJSON(url())); }
     catch (e) {
-      if (!closed && want === n) loadFailed(netError(e), keep);
+      if (!closed && want === n) { loadingN = 0; loadFailed(netError(e)); }
       return false;
     }
     if (closed || want !== n) return false;
-    if (!r.ok) { loadFailed(j.error || ("HTTP " + r.status), keep); return false; }
-    failedLoad = false; $("wrap").classList.remove("ie-stale");
-    view = j;
-    if (!keep) { added = []; erased = new Set(); texts = []; }
-    else { const ids = new Set(view.strokes.map((s) => s.id)); erased = new Set([...erased].filter((id) => ids.has(id))); }
-    $("title").textContent = view.title;
-    $("sub").textContent = (mode === "phone" ? (view.path.split(" / ").pop() || "") : view.path) + " · page " + n + " of " + view.page_count;
-    $("pageNo").textContent = n + "/" + view.page_count;
-    $("pageBtn").hidden = !canPages();
+    loadingN = 0;
+    if (!r.ok) { loadFailed(j.error || ("HTTP " + r.status)); return false; }
+    failedLoad = false;
+    view = j; penInfo = j; bgImg = null; ghost = null;
+    const ids = new Set(view.strokes.map((s) => s.id)); erased = new Set([...erased].filter((id) => ids.has(id)));
+    for (const a of added) a.seg = penSeg(xy(a.p), a.st);
+    heads();
     swatches();
+    if (opened) showOpts(opened);
     const age = view.tablet_changed_at ? (Date.now() - Date.parse(view.tablet_changed_at)) / 60000 : null;
     $("synced").textContent = age === null ? "" : "last written on the tablet " + ago(age);
     banner(!view.editable ? READ_ONLY
       : age !== null && age < 10 ? "Written on the tablet " + Math.max(1, Math.round(age)) + " min ago. Let it sync first." : "");
-    layout(); strip(); refreshButtons(); idleStatus();
+    redraw(); strip(); refreshButtons(); idleStatus();
+    // strokes written while the ink loaded: save them now
+    if (changes() && view.editable && state !== "saving") touched();
     return true;
   }
   function ago(min) {
@@ -668,7 +825,8 @@ export function mountInkEditor(root, opts) {
   }
   // one autosave: everything not saved yet, in one POST; true when the page is saved
   async function saveNow(retried) {
-    if (!changes() || !view) return true;
+    if (!changes()) return true;
+    if (!view) { lastError = "the page ink has not loaded yet"; return false; }  // saved once it lands (load)
     if (cur) { saver.poke(); return true; }  // the pen is down: after it lifts
     const sent = { added: [...added], erased: [...erased], texts: [...texts], depth: undoStack.length };
     state = "saving"; refreshButtons();
@@ -690,12 +848,15 @@ export function mountInkEditor(root, opts) {
       added = added.filter((a) => !sent.added.includes(a));
       for (const id of sent.erased) erased.delete(id);
       texts = texts.filter((t) => !sent.texts.includes(t));
-      await load(true);
+      state = changes() ? "dirty" : "saved";
+      await load();
+      if (view) seen.set(n, view);  // coming back to this page shows these strokes, not the older PDF
+      if (opts.onSaved) opts.onSaved();
       state = changes() ? "dirty" : "saved"; refreshButtons(); idleStatus();
       return true;
     }
     if (r.status === 409 && !retried) {  // the tablet wrote the page meanwhile: reload it under the changes, once
-      await load(true);
+      await load();
       return saveNow(true);
     }
     state = "error"; lastError = j.error || "HTTP " + r.status;
@@ -707,19 +868,31 @@ export function mountInkEditor(root, opts) {
   }
   const saver = new Saver({ save: () => saveNow(false), onIdle: () => { if (!closed) refreshButtons(); } });
 
-  async function close() {
-    if (closed) return;
+  // save what is not saved yet; false when it could not be and Mike chose to stay
+  async function settle() {
     if (textBox.style.display === "block") commitText();
-    if (changes() && !(await saver.flush()) &&
-        !window.confirm("Your last strokes are not saved (" + lastError + "). Close anyway?")) return;
+    return !(changes() && !(await saver.flush()) &&
+      !window.confirm("Your last strokes are not saved (" + lastError + "). Leave anyway?"));
+  }
+  // the listeners and timers go (the host removes the DOM); a save in flight still finishes
+  function destroy() {
+    if (closed) return;
     closed = true;
     saver.cancel();
-    clearTimeout(toastTimer);
+    clearTimeout(toastTimer); clearTimeout(inkTimer); bgTok++;
     thumbs.reset();
     for (const f of off) f();
-    root.classList.remove("ink-ed", "mac", "ipad", "phone");
+  }
+  async function close() {
+    if (closed || !(await settle())) return;
+    destroy();
+    root.classList.remove("ink-ed", "mac", "ipad", "phone", "unified");
     root.innerHTML = "";
     if (onClose) onClose(changed);
+  }
+  async function back() {
+    if (closed || !(await settle())) return;
+    if (opts.onBack) opts.onBack();
   }
 
   // --- pages: add, remove, restore ------------------------------------------------------------
@@ -740,6 +913,12 @@ export function mountInkEditor(root, opts) {
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     return j;
   }
+  // pages were added or removed: thumbnails, page numbers and the PDF all moved
+  function moved() {
+    pagesRev++; seen.clear(); pageCount = 0; toldPages = 0;
+    $("strip").dataset.count = "";
+    pdfP = opts.reloadPdf ? opts.reloadPdf() : null;
+  }
   // run one page operation: save the page first, one at a time, then show page `to` of the new list
   async function pageOp(what, fn) {
     if (pageBusy || closed) return;
@@ -748,15 +927,14 @@ export function mountInkEditor(root, opts) {
     pageBusy = true; setStatus(what + "…");
     try {
       const to = await fn();
-      changed = true; pagesRev++;
-      n = to; undoStack = []; redoStack = []; state = "idle";
-      $("strip").dataset.count = "";  // rebuild the filmstrip: pages moved
-      if (onPage) onPage(n);
-      await load();
+      changed = true;
+      moved();
+      if (onPage) onPage(to);
+      await enterPage(to, true);
       return true;
     } catch (e) {
       setStatus(what + " failed: " + e.message);
-      if (/changed|reload/i.test(e.message)) { $("strip").dataset.count = ""; await load(); }
+      if (/changed|reload/i.test(e.message)) { moved(); await enterPage(n, true); }
       return false;
     } finally { pageBusy = false; }
   }
@@ -881,18 +1059,34 @@ export function mountInkEditor(root, opts) {
     m.style.left = Math.max(8, Math.min(x, window.innerWidth - m.offsetWidth - 8)) + "px";
     m.style.top = Math.max(8, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + "px";
   }
-  function hideMenu() { const m = root.querySelector('[data-r="menu"]'); if (m) m.hidden = true; const sc = root.querySelector('[data-r="scrim"]'); if (sc && $("dialog").hidden && $("removed").hidden) sc.hidden = true; }
+  function hideMenu() {
+    const m = root.querySelector('[data-r="menu"]'); if (m) m.hidden = true;
+    const sc = root.querySelector('[data-r="scrim"]'); if (sc && $("dialog").hidden && $("removed").hidden) sc.hidden = true;
+    if (mode && isDraw(tool) && $("opts").hidden && !closed) showOpts(tool);  // the pill made way for the menu
+  }
   function pageMenu() {
-    const last = view.page_count, k = n, mac = mode === "mac";
-    openMenu([
-      { act: "add-after", icon: "+", label: mac ? "Add page after " + k : "Add page after this one", kbd: "⌘⇧N", fn: () => addPage(k, "after") },
-      { act: "add-end", icon: "⤓", label: "Add page at the end", fn: () => addPage(last, "after") },
-      "-",
-      { act: "remove", icon: "🗑", danger: true, label: mac ? "Remove page " + k + "…" : "Remove this page", kbd: "⌘⌫",
-        sub: "Hidden on the tablet, kept here", fn: () => removePage(k) },
-      "-",
-      { act: "removed", icon: "↺", label: "Removed pages" + (view.removed_count ? " (" + view.removed_count + ")" : ""), fn: showRemoved },
-    ]);
+    const k = n, mac = mode === "mac", items = [];
+    if (canPages()) {
+      const last = view.page_count;
+      items.push(
+        { act: "add-after", icon: "+", label: mac ? "Add page after " + k : "Add page after this one", kbd: "⌘⇧N", fn: () => addPage(k, "after") },
+        { act: "add-end", icon: "⤓", label: "Add page at the end", fn: () => addPage(last, "after") },
+        "-",
+        { act: "remove", icon: "🗑", danger: true, label: mac ? "Remove page " + k + "…" : "Remove this page", kbd: "⌘⌫",
+          sub: "Hidden on the tablet, kept here", fn: () => removePage(k) },
+        "-",
+        { act: "removed", icon: "↺", label: "Removed pages" + (view.removed_count ? " (" + view.removed_count + ")" : ""), fn: showRemoved });
+    }
+    if (mode !== "phone") {
+      if (items.length) items.push("-");
+      items.push({ act: "zoom", icon: "⤢", label: zoom > 1 ? "Fit the page" : "Zoom in", fn: toggleZoom });
+    }
+    if (opts.onDownload) {
+      if (items.length) items.push("-");
+      items.push({ act: "dl-pdf", icon: "⤓", label: "Download PDF", fn: () => opts.onDownload("pdf") },
+        { act: "dl-rmdoc", icon: "⤓", label: "Download .rmdoc", fn: () => opts.onDownload("rmdoc") });
+    }
+    if (items.length) openMenu(items);
   }
   function thumbMenu(k, x, y) {
     if (sel.size > 1 && sel.has(k)) {
@@ -981,34 +1175,10 @@ export function mountInkEditor(root, opts) {
       body: JSON.stringify({ base_hash: view.hash, add: added.map((a) => ({ p: a.p, ...(a.st || {}) })), erase: [...erased], texts }) });
   });
   listen(window, "beforeunload", (ev) => { if (changes() || saver.busy) { saver.flush(); ev.preventDefault(); ev.returnValue = ""; } });
-  // iPad: drag the tool pill to the left or right edge (a vertical strip away from the writing hand),
-  // or back to the top; remembered
-  (() => {
-    const bar = $("tools");
-    const dock = (d) => { root.classList.toggle("dock-l", d === "l"); root.classList.toggle("dock-r", d === "r"); };
-    dock(prefs.dock);
-    let drag = null;
-    bar.addEventListener("pointerdown", (ev) => {
-      if (mode !== "ipad" || ev.target.closest("button")) return;
-      drag = { x: ev.clientX, y: ev.clientY, id: ev.pointerId }; bar.setPointerCapture(ev.pointerId); ev.preventDefault();
-    });
-    bar.addEventListener("pointermove", (ev) => {
-      if (!drag || ev.pointerId !== drag.id) return;
-      bar.style.translate = (ev.clientX - drag.x) + "px " + (ev.clientY - drag.y) + "px";
-    });
-    const end = (ev) => {
-      if (!drag || ev.pointerId !== drag.id) return;
-      bar.style.translate = "";
-      const d = ev.clientX < 140 ? "l" : ev.clientX > window.innerWidth - 140 ? "r" : ev.clientY < 160 ? "" : prefs.dock || "";
-      drag = null;
-      prefs.dock = d; savePrefs(); dock(d); hideOpts();
-    };
-    bar.addEventListener("pointerup", end);
-    bar.addEventListener("pointercancel", end);
-  })();
+  pickMode();
+  layout();
   setTool(tool, true);
   setTimeout(() => { const t = $("toast"); if (t) t.style.opacity = "0"; }, 6000);
-  pickMode();
-  load();
-  return { close, flush: () => saver.flush() };
+  enterPage(n);
+  return { close, destroy, flush: () => saver.flush(), go, slots: { tags: $("tagsSlot") } };
 }

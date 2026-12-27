@@ -1,8 +1,8 @@
-/* rm Edit, the viewer's edit mode (inkCanvas.js). Toolbar mockup /mnt/project-files/rm-edit/toolbar
-   (2026-12-22, Mike: "looks good"): the drawing tools in one segmented group in the middle, undo/redo
-   beside them, document controls on the right, "Saved" a dot by the title. mac = bar + filmstrip;
-   ipad = full-screen page, three floating pills (tool pill dockable to a side); phone = title bar,
-   tools in a bottom dock. Everything saves by itself. */
+/* The reader and rm Edit in one screen (inkCanvas.js; mockup docs/design/unified-viewer/mockup-v2,
+   2026-12-27): one bar with ▯ ‹ title on the left, the tools (☚ read first) in the middle, Tags ⋯ and
+   the page controls on the right; the pen options float in a pill under the bar, undo/redo in their
+   own pill at the page's top left; the filmstrip sits behind ▯. mac and ipad share the bar (bigger
+   targets on the iPad); phone = the full-screen editor with the tools in a bottom dock. */
 .ink-ed { --bg: #f4f4f5; --fg: #111; --muted: #666; --line: #e2e2e2; --chip: #fff; --accent: #0f172a;
           --warn-bg: #fff7ed; --warn: #c2410c; --sel: #2563eb; --bar: #fbfbfb; --ok: #15803d; }
 @media (prefers-color-scheme: dark) {
@@ -56,18 +56,6 @@
 .ink-ed [data-r="saved"].busy .ie-dot { background: #f59e0b; }
 .ink-ed [data-r="saved"].err .ie-dot { background: #dc2626; }
 .ink-ed [data-r="saved"]:not(.err) .ie-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-/* pen options: colours + thickness, under the tool (beside it when docked; above the dock on the phone) */
-.ink-ed [data-r="opts"] { position: fixed; z-index: 12; padding: 10px; border-radius: 12px; background: var(--chip); color: var(--fg);
-                          border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.22); min-width: 220px; }
-.ink-ed [data-r="opts"] .ie-lab { color: var(--muted); font-size: 11px; margin: 0 0 6px; }
-.ink-ed .ie-sws, .ink-ed .ie-ths { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
-.ink-ed .ie-ths { margin-bottom: 0; }
-.ink-ed [data-r="opts"] .ie-s { width: 30px; height: 30px; min-width: 0; padding: 0; border-radius: 50%; border: 2px solid transparent; background: transparent; }
-.ink-ed [data-r="opts"] .ie-s i { width: 20px; height: 20px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 1px rgba(127,127,127,.45); }
-.ink-ed [data-r="opts"] .ie-s.on, .ink-ed [data-r="opts"] .ie-th.on { border-color: var(--sel); }
-.ink-ed [data-r="opts"] .ie-th { width: 40px; height: 30px; min-width: 0; padding: 0; border-radius: 8px; border: 1.5px solid var(--line); background: transparent; }
-.ink-ed [data-r="opts"] .ie-th i { width: 20px; border-radius: 3px; background: var(--fg); display: block; }
-.ink-ed [data-r="opts"] .ie-s:hover, .ink-ed [data-r="opts"] .ie-th:hover { background: var(--hover); }
 .ink-ed [data-r="banner"] { display: none; padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn); }
 .ink-ed [data-r="banner"].show { display: block; }
 /* grid rows/flex items default to min-width: auto, so a zoomed page widened the whole editor and
@@ -160,43 +148,31 @@
 .ink-ed .ie-rm small { color: var(--muted); font-size: 12px; }
 .ink-ed .ie-sheet { flex: none; width: 34px; height: 44px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
 
-/* mac: filmstrip */
-.ink-ed.mac [data-r="strip"] { display: flex; }
+/* ▯: the filmstrip, on mac and iPad */
+.ink-ed.side [data-r="strip"] { display: flex; }
 /* narrow Mac windows: the title gives way first */
 @media (max-width: 1100px) { .ink-ed.mac .ie-title small { display: none; } }
 /* the narrow rm Edit window (~670 px, 2026-12-27: redo sat on top of zoom and ⋯ was covered):
    tools get narrower, then zoom and the separator go; the title keeps a few letters */
-.ink-ed.mac .ie-title { min-width: 3.2em; }
-@media (max-width: 900px) { .ink-ed.mac .ie-t { width: 36px; } .ink-ed.mac .ie-well { margin-right: 2px; } }
+.ink-ed:not(.phone) .ie-title { min-width: 3.2em; }
+@media (max-width: 1100px) { .ink-ed.ipad .ie-title small { display: none; } }
+@media (max-width: 900px) { .ink-ed:not(.phone) .ie-t { width: 36px; } .ink-ed:not(.phone) .ie-well { margin-right: 2px; }
+  .ink-ed .ie-tagbtn .ie-taglab { display: none; } .ink-ed .ie-tagbtn .ie-tagicon { display: inline; } }
 @media (max-width: 780px) {
-  .ink-ed.mac header { gap: 4px; padding-left: 8px; padding-right: 8px; }
-  .ink-ed.mac .ie-t { width: 32px; }
-  .ink-ed.mac .ie-flat { width: 30px; }
-  .ink-ed.mac [data-r="zoom"], .ink-ed.mac .ie-navsep { display: none; }
-  .ink-ed.mac [data-r="pageNo"] { min-width: 36px; }
+  .ink-ed:not(.phone) header { gap: 4px; padding-left: 8px; padding-right: 8px; }
+  .ink-ed:not(.phone) .ie-t { width: 32px; }
+  .ink-ed:not(.phone) .ie-flat { width: 30px; }
+  .ink-ed:not(.phone) [data-r="prev"], .ink-ed:not(.phone) [data-r="next"] { width: 24px; }
+  .ink-ed:not(.phone) [data-r="pageNo"] { min-width: 36px; }
 }
 
-/* ipad: a full-screen page under three floating pills: Done, the tools, the page controls */
-.ink-ed.ipad { grid-template-rows: 1fr; }
-.ink-ed.ipad header { position: fixed; z-index: 4; left: 0; right: 0; top: max(12px, env(safe-area-inset-top)); padding: 0 12px;
-                      background: transparent; border: 0; pointer-events: none; justify-content: space-between; }
-.ink-ed.ipad header > * { pointer-events: auto; }
-.ink-ed.ipad .ie-left, .ink-ed.ipad .ie-right { flex: none; }
-.ink-ed.ipad [data-r="done"], .ink-ed.ipad [data-r="tools"], .ink-ed.ipad .ie-right {
-  background: var(--chip); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.14); padding: 4px; }
-.ink-ed.ipad [data-r="done"] { height: 44px; padding: 0 14px; }
-.ink-ed.ipad [data-r="tools"] { cursor: grab; touch-action: none; }
-.ink-ed.ipad .ie-well { background: transparent; padding: 0; margin-right: 2px; }
-.ink-ed.ipad [data-r="status"], .ink-ed.ipad .ie-navsep, .ink-ed.ipad .ie-title small, .ink-ed.ipad [data-r="title"] { display: none; }
-.ink-ed.ipad .ie-title { flex: none; } /* only the Saved dot, beside Done */
-/* docked to a side: a vertical strip, centred on the edge */
-.ink-ed.ipad.dock-l [data-r="tools"], .ink-ed.ipad.dock-r [data-r="tools"] { position: fixed; top: 50%; transform: translateY(-50%); flex-direction: column; }
-.ink-ed.ipad.dock-l [data-r="tools"] { left: 12px; } .ink-ed.ipad.dock-r [data-r="tools"] { right: 12px; }
-.ink-ed.ipad.dock-l .ie-well, .ink-ed.ipad.dock-r .ie-well { flex-direction: column; margin: 0 0 2px; }
-.ink-ed.ipad [data-r="wrap"] { padding: 64px 0 0; }
-.ink-ed.ipad [data-r="page"] { box-shadow: none; border-radius: 0; }
-.ink-ed.ipad [data-r="banner"] { position: fixed; top: 0; left: 0; right: 0; z-index: 3; text-align: center; }
+/* ipad: the same bar, finger-sized */
+.ink-ed.ipad header { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+.ink-ed.ipad .ie-t { width: 48px; height: 40px; }
+.ink-ed.ipad .ie-flat { width: 40px; height: 40px; }
+.ink-ed.ipad [data-r="wrap"] { padding: 12px 8px; }
 .ink-ed.ipad [data-r="toast"] { display: block; }
+.ink-ed.ipad [data-r="opts"] button { width: 40px; height: 40px; }
 
 /* phone: page arrows in the title bar, tools in a bottom dock */
 .ink-ed.phone [data-r="back"], .ink-ed.phone [data-r="fwd"] { display: inline-flex; }
@@ -207,18 +183,53 @@
 .ink-ed.phone .ie-t { width: 48px; height: 42px; }
 .ink-ed.phone button.ie-t.on { background: var(--accent); color: var(--bg); }
 .ink-ed.phone [data-r="undo"] { width: 48px; height: 42px; }
-.ink-ed.phone [data-r="opts"] { left: 10px !important; right: 10px; top: auto !important; bottom: calc(78px + env(safe-area-inset-bottom)); }
-.ink-ed.phone [data-r="opts"] .ie-lab { display: none; }
-.ink-ed.phone [data-r="opts"] { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
-.ink-ed.phone [data-r="opts"] .ie-sws, .ink-ed.phone [data-r="opts"] .ie-ths { margin: 0; }
 .ink-ed.phone [data-r="wrap"] { padding: 10px; }
 .ink-ed.phone [data-r="tools"] { grid-row: 4; justify-content: space-between; margin: 8px 10px calc(10px + env(safe-area-inset-bottom));
                                  background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
 .ink-ed.phone [data-r="tools"] .ie-sep { display: none; }
 
-/* the selected colour / thickness: a ring, not the dark "on" fill of the toolbar buttons */
-.ink-ed [data-r="opts"] button.on { background: transparent; color: var(--fg); }
 
-/* a page that did not load: the last page stays, dimmed, under the Retry message, and takes no ink */
-.ink-ed [data-r="wrap"].ie-stale { opacity: .3; pointer-events: none; }
 .ink-ed [data-r="banner"] [data-r="retry"] { margin-left: 8px; height: 28px; }
+
+/* the page area: the page, with the undo/redo pill floating at its top left */
+.ink-ed .ie-main { flex: 1; display: flex; position: relative; min-width: 0; min-height: 0; }
+.ink-ed .ie-pill { background: var(--chip); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.22); }
+.ink-ed [data-r="hist"] { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; gap: 2px; padding: 4px; }
+.ink-ed.phone [data-r="hist"] { top: 8px; left: 8px; }
+/* the options pill: pen slots | sizes | colours, under the bar while a pen or the highlighter is picked */
+.ink-ed [data-r="opts"] { position: fixed; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 5px 8px; min-width: 0; }
+.ink-ed [data-r="opts"] > div { display: flex; align-items: center; gap: 4px; margin: 0; }
+.ink-ed [data-r="opts"] .ie-psep { width: 1px; align-self: stretch; margin: 4px 6px; background: var(--line); }
+.ink-ed [data-r="opts"] button { width: 34px; height: 34px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fg); position: relative; }
+.ink-ed [data-r="opts"] button:hover { background: var(--hover); }
+.ink-ed [data-r="opts"] .ie-k { border-radius: 9px; font-size: 15px; }
+.ink-ed [data-r="opts"] .ie-k i { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 14px; height: 3px; border-radius: 2px; }
+.ink-ed [data-r="opts"] .ie-k.on { background: var(--well); box-shadow: inset 0 0 0 1.5px var(--sel); }
+.ink-ed [data-r="opts"] .ie-th i { display: block; border-radius: 50%; background: var(--fg); }
+.ink-ed [data-r="opts"] .ie-th.on { background: var(--well); box-shadow: inset 0 0 0 1.5px var(--sel); }
+.ink-ed [data-r="opts"] .ie-s i { width: 22px; height: 22px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 1px rgba(127,127,127,.45); }
+.ink-ed [data-r="opts"] .ie-s.on { box-shadow: 0 0 0 2px var(--fg); }
+.ink-ed [data-r="opts"] button.on { color: var(--fg); }
+.ink-ed.phone [data-r="opts"] { left: 10px !important; right: 10px; top: auto !important; bottom: calc(78px + env(safe-area-inset-bottom)); justify-content: space-between; }
+.ink-ed.phone [data-r="opts"] .ie-psep { margin: 4px 2px; }
+.ink-ed.phone [data-r="opts"] button { width: 30px; height: 30px; }
+/* reading: no ink cursor */
+.ink-ed.reading [data-r="live"] { cursor: default; }
+.ink-ed:not(.reading) [data-r="live"] { cursor: crosshair; }
+/* iPad reading: a tap shows the page alone */
+.ink-ed.bare header, .ink-ed.bare [data-r="status"], .ink-ed.bare [data-r="hist"] { display: none; }
+/* the phone's editor has Done, no sidebar */
+.ink-ed.phone [data-r="side"] { display: none; }
+.ink-ed:not(.unified) [data-r="done"] { font-weight: 600; }
+/* Tags (React, in the bar's slot): a button and its panel */
+.ink-ed .ie-tagslot { display: inline-flex; position: relative; }
+.ink-ed .ie-tagslot:empty { display: none; }
+.ink-ed .ie-tagbtn { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; background: transparent; }
+.ink-ed .ie-tagbtn .ie-tagicon { display: none; font-weight: 700; }
+.ink-ed .ie-tagpop { position: fixed; z-index: 13; width: min(420px, calc(100vw - 16px)); padding: 12px; border-radius: 12px;
+                     background: var(--chip); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.25);
+                     display: flex; flex-direction: column; gap: 10px; -webkit-user-select: text; user-select: text; font-size: 13px; }
+.ink-ed .ie-tagpop .text-secondary { color: var(--muted) !important; }
+.ink-ed .ie-tagpop .ie-tagged { display: flex; flex-wrap: wrap; gap: 6px; }
+.ink-ed .ie-tagpop .ie-tagged button { height: 26px; font-size: 12px; padding: 0 8px; }
+.ink-ed.phone .ie-tagslot { display: none; }
