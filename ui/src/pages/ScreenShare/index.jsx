@@ -515,7 +515,7 @@ export default function ScreenShare() {
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          paddingTop: controlsPosition === "top" ? 40 : 0,
+          paddingTop: `calc(${controlsPosition === "top" ? 40 : 0}px + env(safe-area-inset-top, 0px))`,
           paddingRight: controlsPosition === "right" ? 50 : 0,
         } : {
           display: status === STATUS.STREAMING ? "flex" : "none",
@@ -571,8 +571,8 @@ export default function ScreenShare() {
             return (
               <div ref={controlsRef} style={{
                 position: "fixed",
-                top: 8,
-                right: 8,
+                top: "calc(8px + env(safe-area-inset-top, 0px))",
+                right: "calc(8px + env(safe-area-inset-right, 0px))",
                 zIndex: 10001,
                 display: "flex",
                 flexDirection: "column",
@@ -605,7 +605,7 @@ export default function ScreenShare() {
                 {showControls && (
                   <div style={{
                     position: "fixed",
-                    top: (pinnedPosition || controlsPosition) === "right" ? 90 : 8,
+                    top: `calc(${(pinnedPosition || controlsPosition) === "right" ? 90 : 8}px + env(safe-area-inset-top, 0px))`,
                     right: (pinnedPosition || controlsPosition) === "right" ? 8 : 90,
                     zIndex: 10002,
                     display: "flex", flexDirection: "column", gap: 4,

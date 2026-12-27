@@ -257,6 +257,8 @@
   transition: transform 0.2s; z-index: 1045; display: flex; flex-direction: column; font-size: 14px;
   visibility: hidden;
   &.on { transform: none; visibility: visible; }
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0;
   * { box-sizing: border-box; }
   select, input[type=text], input[type=number] {
     font: inherit; color: var(--ao-text); background: $background2; border: 1px solid var(--ao-line); border-radius: 6px; padding: 5px 8px;
