@@ -1,25 +1,26 @@
-/* The reader and rm Edit in one screen (inkCanvas.js; mockup docs/design/unified-viewer/mockup-v2,
-   2026-12-27): one bar with ▯ ‹ title on the left, the tools (☚ read first) in the middle, Tags ⋯ and
-   the page controls on the right; the pen options float in a pill under the bar, undo/redo in their
-   own pill at the page's top left; the filmstrip sits behind ▯. mac and ipad share the bar (bigger
-   targets on the iPad); phone = the full-screen editor with the tools in a bottom dock. */
+/* The reader and rm Edit in one screen (inkCanvas.js; mockup docs/design/unified-viewer/mockup-v2):
+   one bar with ▯ ‹ title on the left, the tools (☚ read first) in the middle, Tags ⋯ and the page
+   controls on the right; the pen options float in a pill under the bar, undo/redo in their own pill at
+   the top left of the page; the filmstrip sits behind ▯. mac and ipad share the bar (bigger targets on
+   the iPad); phone = the full-screen editor with the tools in a bottom dock. */
 .ink-ed { --bg: #f4f4f5; --fg: #111; --muted: #666; --line: #e2e2e2; --chip: #fff; --accent: #0f172a;
           --warn-bg: #fff7ed; --warn: #c2410c; --sel: #2563eb; --bar: #fbfbfb; --ok: #15803d; }
 @media (prefers-color-scheme: dark) {
   .ink-ed { --bg: #18181b; --fg: #eee; --muted: #999; --line: #2f2f33; --chip: #27272a; --accent: #e4e4e7;
             --warn-bg: #2a1d12; --warn: #fb923c; --sel: #3b82f6; --bar: #1f1f22; --ok: #4ade80; }
 }
-.ink-ed { position: fixed; inset: 0; z-index: 1060; display: grid; grid-template-rows: auto auto 1fr auto;
+.ink-ed { position: fixed; inset: 0; z-index: 1060; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+          /* the home-screen app draws under the iPad's status bar, whose text is white: a dark strip there in every theme */
+          border-top: env(safe-area-inset-top, 0px) solid #111214;
           background: var(--bg); color: var(--fg); overscroll-behavior: none; overflow: hidden;
           font: 14px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
 .ink-ed * { box-sizing: border-box; }
 .ink-ed header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--bar);
-                 border-bottom: 1px solid var(--line); padding-top: max(8px, env(safe-area-inset-top)); min-width: 0; }
+                 border-bottom: 1px solid var(--line); min-width: 0; }
 .ink-ed .ie-title { flex: 1 1 auto; min-width: 0; }
 .ink-ed .ie-title b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ink-ed .ie-title small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ink-ed .ie-group { display: flex; align-items: center; gap: 4px; }
-.ink-ed .ie-sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; }
 .ink-ed button { font: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
                  min-width: 36px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
                  background: var(--chip); color: var(--fg); cursor: pointer; touch-action: manipulation; }
@@ -46,9 +47,6 @@
 .ink-ed .ie-flat:disabled { background-color: transparent !important; }
 .ink-ed .ie-ic { line-height: 1; } .ink-ed .ie-tx { font-weight: 700; font-size: 14px; }
 .ink-ed .ie-sw { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 16px; height: 3px; border-radius: 2px; background: currentColor; }
-.ink-ed .ie-caret { position: absolute; right: 3px; bottom: 2px; font-size: 8px; color: var(--muted); display: none; }
-.ink-ed .ie-t.on .ie-caret { display: block; }
-.ink-ed button.ie-t.on .ie-caret { color: #888; }
 /* Saved: a dot by the title (green saved, amber editing/saving, red not saved, with its words) */
 .ink-ed [data-r="saved"] { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; vertical-align: middle; font-size: 11.5px; font-weight: 600; color: var(--warn); }
 .ink-ed .ie-dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; display: inline-block; }
@@ -56,7 +54,11 @@
 .ink-ed [data-r="saved"].busy .ie-dot { background: #f59e0b; }
 .ink-ed [data-r="saved"].err .ie-dot { background: #dc2626; }
 .ink-ed [data-r="saved"]:not(.err) .ie-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.ink-ed [data-r="banner"] { display: none; padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn); }
+/* messages float at the bottom of the page area: showing one never moves the page */
+.ink-ed header { grid-row: 1; } .ink-ed .ie-body { grid-row: 2; } .ink-ed [data-r="status"] { grid-row: 3; }
+.ink-ed [data-r="banner"] { display: none; grid-row: 2; align-self: end; justify-self: center; z-index: 6; max-width: calc(100% - 24px); margin-bottom: 12px;
+                            padding: 6px 12px; font-size: 12.5px; background: var(--warn-bg); color: var(--warn);
+                            border: 1px solid var(--warn); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.22); }
 .ink-ed [data-r="banner"].show { display: block; }
 /* grid rows/flex items default to min-width: auto, so a zoomed page widened the whole editor and
    pushed the toolbar off screen (2026-12-22); only the page area scrolls */
@@ -77,7 +79,7 @@
                             background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 10px;
                             padding: 6px 6px 6px 12px; box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 13px; }
 .ink-ed [data-r="selbar"] .ie-danger-txt { color: #dc2626; font-weight: 600; }
-.ink-ed [data-r="wrap"] { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 18px; touch-action: none; }
+.ink-ed [data-r="wrap"] { flex: 1; overflow: auto; scrollbar-gutter: stable; -webkit-overflow-scrolling: touch; padding: 18px; touch-action: none; }
 .ink-ed [data-r="page"] { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); border-radius: 2px; }
 /* App.scss sizes every canvas (width/height auto !important, max-height) for react-pdf; not these */
 .ink-ed [data-r="page"] canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important;
@@ -87,7 +89,7 @@
                              border: 1.5px dashed var(--sel); outline: none; background: rgba(239,246,255,.95); padding: 2px 8px;
                              -webkit-user-select: text; user-select: text; }
 .ink-ed [data-r="status"] { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px;
-                            padding: 4px 12px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); min-height: 26px; }
+                            padding: 4px max(12px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); border-top: 1px solid var(--line); min-height: 26px; }
 .ink-ed [data-r="toast"] { display: none; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom));
                            background: rgba(17,17,17,.85); color: #fff; font-size: 12px; padding: 6px 12px; border-radius: 12px; white-space: nowrap;
                            pointer-events: none; z-index: 5; transition: opacity .6s; }
@@ -150,13 +152,11 @@
 
 /* ▯: the filmstrip, on mac and iPad */
 .ink-ed.side [data-r="strip"] { display: flex; }
-/* narrow Mac windows: the title gives way first */
-@media (max-width: 1100px) { .ink-ed.mac .ie-title small { display: none; } }
-/* the narrow rm Edit window (~670 px, 2026-12-27: redo sat on top of zoom and ⋯ was covered):
-   tools get narrower, then zoom and the separator go; the title keeps a few letters */
+/* narrow windows (his is 673 px): the folder path goes, tools and arrows get narrower, Tags turns into #;
+   the title keeps a few letters */
 .ink-ed:not(.phone) .ie-title { min-width: 3.2em; }
-@media (max-width: 1100px) { .ink-ed.ipad .ie-title small { display: none; } }
-@media (max-width: 900px) { .ink-ed:not(.phone) .ie-t { width: 36px; } .ink-ed:not(.phone) .ie-well { margin-right: 2px; }
+@media (max-width: 900px) { .ink-ed:not(.phone) .ie-t { width: 36px; } .ink-ed:not(.phone) .ie-well { margin-right: 2px; } }
+@media (max-width: 780px) { .ink-ed:not(.phone) .ie-title small { display: none; }
   .ink-ed .ie-tagbtn .ie-taglab { display: none; } .ink-ed .ie-tagbtn .ie-tagicon { display: inline; } }
 @media (max-width: 780px) {
   .ink-ed:not(.phone) header { gap: 4px; padding-left: 8px; padding-right: 8px; }
@@ -167,26 +167,26 @@
 }
 
 /* ipad: the same bar, finger-sized */
-.ink-ed.ipad header { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+.ink-ed.ipad header { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
 .ink-ed.ipad .ie-t { width: 48px; height: 40px; }
 .ink-ed.ipad .ie-flat { width: 40px; height: 40px; }
-.ink-ed.ipad [data-r="wrap"] { padding: 12px 8px; }
+.ink-ed.ipad [data-r="wrap"] { padding: 12px 8px; scrollbar-gutter: auto; }
 .ink-ed.ipad [data-r="toast"] { display: block; }
 .ink-ed.ipad [data-r="opts"] button { width: 40px; height: 40px; }
 
 /* phone: page arrows in the title bar, tools in a bottom dock */
 .ink-ed.phone [data-r="back"], .ink-ed.phone [data-r="fwd"] { display: inline-flex; }
-.ink-ed.phone [data-r="nav"], .ink-ed.phone [data-r="status"], .ink-ed.phone .ie-navsep,
-.ink-ed.phone [data-r="zoom"], .ink-ed.phone [data-r="pen2"], .ink-ed.phone [data-r="pen3"], .ink-ed.phone [data-r="redo"] { display: none; }
+.ink-ed.phone [data-r="nav"], .ink-ed.phone [data-r="status"],
+.ink-ed.phone [data-r="redo"] { display: none; }
 .ink-ed.phone .ie-right { flex: none; }
 .ink-ed.phone .ie-well { background: transparent; padding: 0; margin: 0; flex: 1; justify-content: space-between; }
 .ink-ed.phone .ie-t { width: 48px; height: 42px; }
 .ink-ed.phone button.ie-t.on { background: var(--accent); color: var(--bg); }
 .ink-ed.phone [data-r="undo"] { width: 48px; height: 42px; }
-.ink-ed.phone [data-r="wrap"] { padding: 10px; }
+.ink-ed.phone [data-r="wrap"] { padding: 58px 10px 10px; }
+.ink-ed.phone [data-r="banner"] { margin-bottom: 8px; }
 .ink-ed.phone [data-r="tools"] { grid-row: 4; justify-content: space-between; margin: 8px 10px calc(10px + env(safe-area-inset-bottom));
                                  background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
-.ink-ed.phone [data-r="tools"] .ie-sep { display: none; }
 
 
 .ink-ed [data-r="banner"] [data-r="retry"] { margin-left: 8px; height: 28px; }
@@ -217,7 +217,7 @@
 .ink-ed.reading [data-r="live"] { cursor: default; }
 .ink-ed:not(.reading) [data-r="live"] { cursor: crosshair; }
 /* iPad reading: a tap shows the page alone */
-.ink-ed.bare header, .ink-ed.bare [data-r="status"], .ink-ed.bare [data-r="hist"] { display: none; }
+.ink-ed.bare header, .ink-ed.bare [data-r="status"], .ink-ed.bare [data-r="hist"], .ink-ed.bare [data-r="strip"] { display: none; }
 /* the phone's editor has Done, no sidebar */
 .ink-ed.phone [data-r="side"] { display: none; }
 .ink-ed:not(.unified) [data-r="done"] { font-weight: 600; }
@@ -232,4 +232,7 @@
 .ink-ed .ie-tagpop .text-secondary { color: var(--muted) !important; }
 .ink-ed .ie-tagpop .ie-tagged { display: flex; flex-wrap: wrap; gap: 6px; }
 .ink-ed .ie-tagpop .ie-tagged button { height: 26px; font-size: 12px; padding: 0 8px; }
-.ink-ed.phone .ie-tagslot { display: none; }
+/* Bootstrap's little × on a tag keeps its own look */
+.ink-ed .ie-tagpop .btn-close { min-width: 0; width: 1em; height: 1em; border: 0; box-sizing: content-box; background-color: transparent; }
+.ink-ed .ie-tagpop input { font-size: 16px !important; }  /* smaller makes iOS zoom the page in on focus */
+.ink-ed .ie-tagscrim { position: fixed; inset: 0; z-index: 12; }

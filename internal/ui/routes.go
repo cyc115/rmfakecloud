@@ -8,16 +8,31 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// rootFiles the static files served beside /assets: the favicon and what a
+// browser reads to put the UI on a home screen (no auth: it asks without cookies)
+var rootFiles = []struct{ path, contentType string }{
+	{"/favicon.ico", ""},
+	{"/robots.txt", ""},
+	{"/manifest.webmanifest", "application/manifest+json"},
+	{"/apple-touch-icon.png", ""},
+	{"/icon-192.png", ""},
+	{"/icon-512.png", ""},
+	{"/icon-maskable-512.png", ""},
+}
+
 // RegisterRoutes the apps routes
 func (app *ReactAppWrapper) RegisterRoutes(router *gin.Engine) {
 	router.StaticFS(app.prefix, app)
 
-	router.GET("/favicon.ico", func(c *gin.Context) {
-		c.FileFromFS("/favicon.ico", app.fs)
-	})
-	router.GET("/robots.txt", func(c *gin.Context) {
-		c.FileFromFS("/robots.txt", app.fs)
-	})
+	for _, f := range rootFiles {
+		router.GET(f.path, func(c *gin.Context) {
+			// the image has no mime.types file: name the type Go does not know
+			if f.contentType != "" {
+				c.Header("Content-Type", f.contentType)
+			}
+			c.FileFromFS(f.path, app.fs)
+		})
+	}
 	// the OpenAPI description of every route; no auth (it holds no data)
 	router.GET("/openapi.json", serveOpenAPI)
 	// the tablet's "#" pane: what each rule tag does, for AUTOMATION_API_USER;

@@ -1,23 +1,36 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import constants from "../../common/constants";
 import { mountInkEditor } from "./inkCanvas";
 import "./inkCanvas.css";
 
-// InkEditor the viewer's edit mode (rm Edit) over the whole screen, on page `page` of `file`.
-// onPage(n): the editor turned the page; onClose(changed): Done (changed: something was saved).
-export default function InkEditor({ file, page, onPage, onClose }) {
+// InkEditor the notebook page Mike can write on, over the whole screen, opened on page `page`.
+// unified: the one-screen reader and editor of the Mac and iPad (pen: open with a pen picked; `tags`
+// goes in its bar; onBack: ‹ to the folder); else the phone's editor over its reader.
+// loadPdf(): a promise of the document's PDF (pdf.js), whose page shows until the strokes land; asked
+// again after pages were added or removed. onPage(n): the page turned; onInfo({pages});
+// onTool(reading); onClose(changed): the phone's Done; onReady(editor): go(n) turns the page.
+export default function InkEditor({ file, page, title, path, unified, pen, tags, loadPdf, ...on }) {
   const root = useRef(null);
-  const cb = useRef({ onPage, onClose });
-  cb.current = { onPage, onClose };
+  const cb = useRef(on);
+  cb.current = on;
+  const [slot, setSlot] = useState(null);
   useEffect(() => {
     const api = constants.ROOT_URL;
-    const ed = mountInkEditor(root.current, {
-      docId: file.id, page, api,
+    const tell = (name) => (...a) => cb.current[name] && cb.current[name](...a);
+    // an element per mount: React must not find the editor's own DOM in its div
+    const el = document.createElement("div");
+    root.current.append(el);
+    const ed = mountInkEditor(el, {
+      docId: file.id, page, api, title, path, unified, pen,
       thumb: (k) => `${api}/edit/docs/${encodeURIComponent(file.id)}/thumbs/${k}`,
-      onPage: (n) => cb.current.onPage && cb.current.onPage(n),
-      onClose: (changed) => cb.current.onClose && cb.current.onClose(changed),
+      pdf: loadPdf(), reloadPdf: loadPdf,
+      onPage: tell("onPage"), onInfo: tell("onInfo"), onTool: tell("onTool"),
+      onClose: tell("onClose"), onBack: tell("onBack"), onDownload: tell("onDownload"),
     });
-    return () => { ed.flush(); };
+    setSlot(ed.slots.tags);
+    tell("onReady")(ed);
+    return () => { tell("onReady")(null); ed.leave(); el.remove(); };
     // mounted once per document; page changes come from inside the editor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.id]);
@@ -27,5 +40,5 @@ export default function InkEditor({ file, page, onPage, onClose }) {
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = old; };
   }, []);
-  return <div ref={root} data-testid="ink-editor" />;
+  return <><div ref={root} data-testid="ink-editor" />{slot && tags && createPortal(tags, slot)}</>;
 }

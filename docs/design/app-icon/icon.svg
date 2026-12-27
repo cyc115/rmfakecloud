@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- full bleed: iOS rounds the corners itself; the drawing stays inside the maskable safe circle (r 205) -->
+  <rect width="512" height="512" fill="#212529"/>
+  <rect x="146" y="112" width="200" height="280" rx="14" fill="#f8f7f6"/>
+  <g stroke="#c9c5bb" stroke-width="7" stroke-linecap="round"><path d="M174 164h144M174 206h144M174 248h96"/></g>
+  <path d="M174 330c18-26 30-26 34-6s16 20 28-2 22-14 26 2" fill="none" stroke="#212529" stroke-width="11" stroke-linecap="round"/>
+  <g transform="translate(270 338) rotate(-45)">
+    <path d="M0 0l34-19v38z" fill="#f8f7f6" stroke="#212529" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M34-19h118a12 12 0 0 1 12 12v14a12 12 0 0 1-12 12H34z" fill="#EE7B30" stroke="#212529" stroke-width="7" stroke-linejoin="round"/>
+  </g>
+</svg>
