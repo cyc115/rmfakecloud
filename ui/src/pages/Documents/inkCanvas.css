@@ -43,7 +43,7 @@
 .ink-ed .ie-t:hover, .ink-ed .ie-flat:hover:not(:disabled) { background: var(--hover); }
 .ink-ed button.ie-t.on { background: var(--chip); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
 @media (prefers-color-scheme: dark) { .ink-ed button.ie-t.on { background: #f4f4f5; color: #111; } }
-.ink-ed button.ie-flat.on { background: var(--accent); color: var(--bg); }
+.ink-ed button.ie-flat.on { background: var(--well); color: var(--fg); }
 .ink-ed .ie-flat:disabled { background-color: transparent !important; }
 .ink-ed .ie-ic { line-height: 1; } .ink-ed .ie-tx { font-weight: 700; font-size: 14px; }
 .ink-ed .ie-sw { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 16px; height: 3px; border-radius: 2px; background: currentColor; }
@@ -156,8 +156,7 @@
    the title keeps a few letters */
 .ink-ed:not(.phone) .ie-title { min-width: 3.2em; }
 @media (max-width: 900px) { .ink-ed:not(.phone) .ie-t { width: 36px; } .ink-ed:not(.phone) .ie-well { margin-right: 2px; } }
-@media (max-width: 780px) { .ink-ed:not(.phone) .ie-title small { display: none; }
-  .ink-ed .ie-tagbtn .ie-taglab { display: none; } .ink-ed .ie-tagbtn .ie-tagicon { display: inline; } }
+@media (max-width: 780px) { .ink-ed:not(.phone) .ie-title small { display: none; } }
 @media (max-width: 780px) {
   .ink-ed:not(.phone) header { gap: 4px; padding-left: 8px; padding-right: 8px; }
   .ink-ed:not(.phone) .ie-t { width: 32px; }
@@ -226,6 +225,7 @@
 .ink-ed .ie-tagslot:empty { display: none; }
 .ink-ed .ie-tagbtn { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; background: transparent; }
 .ink-ed .ie-tagbtn .ie-tagicon { display: none; font-weight: 700; }
+@media (max-width: 780px) { .ink-ed .ie-tagbtn .ie-taglab { display: none; } .ink-ed .ie-tagbtn .ie-tagicon { display: inline; } }
 .ink-ed .ie-tagpop { position: fixed; z-index: 13; width: min(420px, calc(100vw - 16px)); padding: 12px; border-radius: 12px;
                      background: var(--chip); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.25);
                      display: flex; flex-direction: column; gap: 10px; -webkit-user-select: text; user-select: text; font-size: 13px; }
@@ -234,5 +234,5 @@
 .ink-ed .ie-tagpop .ie-tagged button { height: 26px; font-size: 12px; padding: 0 8px; }
 /* Bootstrap's little × on a tag keeps its own look */
 .ink-ed .ie-tagpop .btn-close { min-width: 0; width: 1em; height: 1em; border: 0; box-sizing: content-box; background-color: transparent; }
-.ink-ed .ie-tagpop input { font-size: 16px !important; }  /* smaller makes iOS zoom the page in on focus */
+.ink-ed:not(.mac) .ie-tagpop input { font-size: 16px !important; }  /* smaller makes iOS zoom the page in on focus */
 .ink-ed .ie-tagscrim { position: fixed; inset: 0; z-index: 12; }
