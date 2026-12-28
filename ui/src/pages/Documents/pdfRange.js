@@ -17,10 +17,10 @@ export function totalLength(contentRange) {
   return m ? +m[1] : null;
 }
 
-// {promise (of the pdf.js document), destroy()}. params: more for getDocument (its worker)
-export function openPdf(pdfjs, url, params = {}, { fetch: get = (...a) => fetch(...a), retryMs = 1000 } = {}) {
+// {promise (of {data} or {range}: what pdf.js or react-pdf opens it from), destroy()}. onFail(e): a piece
+// could not be had, or the file changed: the pages asked for would wait forever
+export function pdfPieces(pdfjs, url, onFail, { fetch: get = (...a) => fetch(...a), retryMs = 1000 } = {}) {
   const view = newId(), ac = new AbortController();
-  let task = null;
   // bytes begin..end-1; tried again when the connection drops, since pdf.js would wait for them forever
   async function piece(begin, end, tries) {
     for (let i = 1; ; i++) {
@@ -39,10 +39,7 @@ export function openPdf(pdfjs, url, params = {}, { fetch: get = (...a) => fetch(
     if (ac.signal.aborted) throw new Error("closed");
     const length = r.status === 206 ? totalLength(r.headers.get("Content-Range")) : null;
     if (r.status === 206 && !length) throw new Error("no length");
-    if (r.status === 200 || length <= data.length) {  // that was all of it
-      task = pdfjs.getDocument({ ...params, data });
-      return task.promise;
-    }
+    if (r.status === 200 || length <= data.length) return { data };  // that was all of it
     const etag = r.headers.get("ETag");
     const range = new pdfjs.PDFDataRangeTransport(length, data);
     range.requestDataRange = (begin, end) => {
@@ -50,14 +47,26 @@ export function openPdf(pdfjs, url, params = {}, { fetch: get = (...a) => fetch(
         // another file under the same address: its bytes at these offsets are garbage
         if (p.r.status !== 206 || p.r.headers.get("ETag") !== etag) throw new Error("the document changed");
         range.onDataRange(begin, p.data);
-      }).catch(() => destroy());  // the pages asked for fail, instead of waiting forever
+      }).catch((e) => { if (!ac.signal.aborted) onFail(e); });
     };
-    task = pdfjs.getDocument({ ...params, range, disableStream: true, disableAutoFetch: true });
-    return task.promise;
+    return { range };
   }
+  return { promise: open(), destroy: () => ac.abort() };
+}
+
+// {promise (of the pdf.js document), destroy()}. params: more for getDocument (its worker)
+export function openPdf(pdfjs, url, params = {}, net) {
+  let task = null, closed = false;
+  const pieces = pdfPieces(pdfjs, url, () => destroy(), net);
   function destroy() {
-    ac.abort();
+    closed = true;
+    pieces.destroy();
     return task ? task.destroy() : Promise.resolve();
   }
-  return { promise: open(), destroy };
+  const promise = pieces.promise.then((from) => {
+    if (closed) throw new Error("closed");
+    task = pdfjs.getDocument({ ...params, ...from, ...(from.range && { disableStream: true, disableAutoFetch: true }) });
+    return task.promise;
+  });
+  return { promise, destroy };
 }

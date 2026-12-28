@@ -3,6 +3,8 @@ import { BrowserRouter as Router, Redirect, Route, Switch } from "react-router-d
 import { ToastContainer } from 'react-toastify';
 
 import apiService from "./services/api.service";
+import constants from "./common/constants";
+import { startOutbox } from "./pages/Documents/outbox";
 import { AuthProvider } from "./common/useAuthContext";
 import Role from "./common/Role";
 import { PrivateRoute } from "./components/PrivateRoute";
@@ -33,7 +35,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 export default function App() {
 
   useEffect(() => {
-    apiService.checkLogin()
+    apiService.checkLogin()?.catch(() => {})  // no connection: the saved copies show
+    return startOutbox(constants.ROOT_URL)
   }, [])
 
   return (

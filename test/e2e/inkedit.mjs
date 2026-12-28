@@ -241,7 +241,8 @@ function mockApi(page, log, ctl) {
 
 async function session(name, ctxOpts) {
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
-  const ctx = await browser.newContext(ctxOpts);
+  // the service worker (offline.mjs tests it) would hide its requests from page.route
+  const ctx = await browser.newContext({ ...ctxOpts, serviceWorkers: "block" });
   const claims = { UserID: "admin", BrowserID: "e2e", Email: "", scopes: "sync15", Roles: ["Admin"],
     exp: Math.floor(Date.now() / 1000) + 3600, iss: "rmFake WEB", aud: ["web"] };
   let jwt = "e2e";
@@ -410,8 +411,21 @@ async function goPage(s, n) {
   }
   await inkLanded(s);
 }
+// forget the pages this browser kept: these checks are about a page it has not seen (offline.mjs has the others)
+async function forget(s) {
+  await s.page.evaluate(() => new Promise((done) => {
+    const r = indexedDB.open("rmfc-pages", 1);
+    r.onsuccess = () => {
+      const db = r.result;
+      if (!db.objectStoreNames.length) { db.close(); indexedDB.deleteDatabase("rmfc-pages").onsuccess = done; return; }
+      const t = db.transaction("kv", "readwrite"); t.objectStore("kv").clear(); t.oncomplete = () => { db.close(); done(); };
+    };
+    r.onerror = done;
+  })).catch(() => {});  // no page open yet
+}
 // open the notebook in the one-screen viewer and wait for its page image or ink
 async function open(s, search, held, doc = "nb-inbox") {
+  if (s.page.url().startsWith("http")) { await s.page.goto(`${base}/robots.txt`); await forget(s); }
   if (held) s.ctl.hold[held] = gate();
   await s.page.goto(`${base}/documents/${doc}${search}`);
   await s.page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
@@ -472,6 +486,7 @@ async function asyncInkFlow(s, name, kind) {
   await page.screenshot({ path: `${out}/${name}-pen-before-ink.png` });
   const b2 = await canvasBox(page), ink0 = await dark(page, -350, 300), str0 = await dark(page, -250, 1000);
   release(s, 1);
+  s.ctl.hold[1] = gate();  // the reload after the save waits: the mock does not have the stroke
   ok(await inkLanded(s), `${name}: the ink landed; eraser and ☑ unlocked`);
   const b3 = await canvasBox(page);
   ok(same(b2, b3), `${name}: the page does not move when the ink replaces the image (${show(b2)} -> ${show(b3)})`);
@@ -479,6 +494,7 @@ async function asyncInkFlow(s, name, kind) {
   const ink1 = await dark(page, -350, 300), str1 = await dark(page, -250, 1000);
   ok(ink0 < 100 && ink1 < 100, `${name}: the page's stroke is in the same place in image and ink (${ink0 | 0}, ${ink1 | 0})`);
   ok(Math.abs(str0 - str1) < 25, `${name}: the queued stroke looks the same after the ink landed (${str0 | 0}, ${str1 | 0})`);
+  release(s, 1);
   const b = await save(s, k);
   ok(b && b.status === 200 && b.body.base_hash === "a".repeat(64) && b.body.add.length === 1 && b.body.add[0].p.length >= 9,
     `${name}: the queued stroke saved on top of the ink that landed (${b && JSON.stringify(b.body).slice(0, 70)}…)`);
@@ -492,9 +508,9 @@ async function asyncInkFlow(s, name, kind) {
 // 2. the ink does not load: Retry; new strokes stay, also over a reload of the tab
 async function failedInkFlow(s, name) {
   const { page } = s;
-  s.ctl.fail[2] = 1;
-  const next = R(page, "next");
-  await next.click();
+  await page.goto(`${base}/robots.txt`);
+  s.ctl.fail[2] = 99;  // until Retry: the editor also asks again by itself
+  await open(s, "?page=2");
   const banner = R(page, "banner").filter({ hasText: /Page 2 ink did not load/ });
   ok(await banner.waitFor({ timeout: 6000 }).then(() => true, () => false), `${name}: a dropped ink load says so (${await R(page, "banner").innerText().catch(() => "")})`);
   ok(await until(s, () => isImage(page)), `${name}: the page image stays under the message`);
@@ -506,14 +522,27 @@ async function failedInkFlow(s, name) {
   await page.waitForTimeout(1500);
   ok(await dark(page, -250, 1100) < 80 && saves(s).length === k, `${name}: a stroke on the failed page is kept and not sent`);
   await audit(s, `${name} ink load failed`);
-  await R(page, "prev").click();
-  await page.waitForTimeout(300);
-  ok(await pageNoIs(page, "2/2") && await R(page, "retry").isVisible() && await dark(page, -250, 1100) < 80, `${name}: turning the page away from unsaved strokes is refused, Retry stays`);
+  s.ctl.fail[2] = 0;
   await R(page, "retry").click();
   const b = await save(s, k);
   ok(b && b.status === 200 && b.path.endsWith("/pages/2") && b.body.add.length === 1, `${name}: Retry loads the ink and saves the kept stroke`);
   ok(await savedDot(s) && await R(page, "banner").isHidden(), `${name}: the message is gone, Saved`);
   ok(same(b0, await canvasBox(page)), `${name}: message, Retry and ink never moved the page`);
+
+  // turning the page does not wait for the save, nor for a page whose ink never came: the strokes are sent
+  // from the outbox, on top of the page as it is by then
+  await open(s, "?page=2", 2);
+  await R(page, "toolPen").click();
+  const k1 = saves(s).length;
+  await drawLine(page, 1150);
+  await R(page, "prev").click();
+  ok(await pageNoIs(page, "1/2"), `${name}: the page turns at once although its strokes are not saved`);
+  release(s, 2);
+  const b1 = await save(s, k1);
+  ok(b1 && b1.status === 200 && b1.path.endsWith("/pages/2") && b1.body.add.length === 1, `${name}: they are saved to the page they were written on`);
+  await inkLanded(s);
+  await page.waitForTimeout(500);
+  ok(saves(s).length === k1 + 1 && await page.evaluate(() => Object.keys(localStorage).filter((x) => x.startsWith("rmEdit.kept")).length) === 0, `${name}: once, and nothing is kept behind`);
 
   // a tab closed (an iPad app dropped) while strokes wait
   s.ctl.hold[1] = gate();
@@ -894,7 +923,8 @@ async function steadyPages(s, name) {
   await page.locator('[data-r="ptoastUndo"]').click();
   ok(await pageNoIs(page, "2/2"), `${name}: nothing arrives: page removed, 2 of 2`);
   if (strip) ok(await pics() === "11", `${name}: nothing arrives: both thumbnails still there`);
-  ok(await until(s, () => isImage(page)), `${name}: nothing arrives: the page shows its picture, not a blank page`);
+  // its picture, or its strokes from this browser's copy
+  ok(await until(s, async () => await isImage(page) || await dark(page, -350, 300) < 100), `${name}: nothing arrives: the page shows, not a blank one`);
   await page.screenshot({ path: `${out}/${name}-steady.png` });
   ok(ctl.pdfs.length > asked && ctl.pdfs.slice(asked).every((x) => x === "bytes=0-65535"), `${name}: the PDF is never asked for whole (${ctl.pdfs.slice(asked)})`);
   for (const k of Object.keys(ctl.hold)) release(s, k);
@@ -1009,13 +1039,19 @@ async function netFlow(s, name) {
   const { page } = s;
   const [cur, count] = (await R(page, "pageNo").textContent()).split("/").map(Number);
   const dir = cur < count ? "next" : "prev", to = cur < count ? cur + 1 : cur - 1;
-  s.ctl.fail[to] = 1;
+  // in a browser that has not seen the page yet (else its saved copy shows, and no banner)
+  const here = page.url();
+  s.ctl.fail[to] = 99;
+  await page.goto(`${base}/robots.txt`); await forget(s);
+  await page.goto(here);
+  await inkLanded(s);
   const btn = R(page, dir);  // the phone pages with the arrows by the title (back/fwd)
   await ((await btn.isVisible()) ? btn : R(page, dir === "next" ? "fwd" : "back")).click();
   const msg = R(page, "banner").filter({ hasText: new RegExp(`Page ${to} ink did not load`) });
   ok(await msg.waitFor({ timeout: 5000 }).then(() => true, () => false), `${name}: a dropped load says so (${await R(page, "banner").innerText().catch(() => "")})`);
   ok(await pageNoIs(page, `${to}/${count}`) && await until(s, () => isImage(page)), `${name}: page ${to} shows its image meanwhile`);
   await audit(s, name + " load failed");
+  s.ctl.fail[to] = 0;
   await R(page, "retry").click();
   ok(await inkLanded(s) && await R(page, "banner").isHidden(), `${name}: Retry loads the ink and clears the message`);
 }
@@ -1273,6 +1309,7 @@ async function pdfFlow(s, name, kind) {
   await page.reload();
   await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
   await inkLanded(s);
+  await page.waitForTimeout(500);  // this page's own stroke-free copy is here
   ctl.noBase = 1;
   await goPage(s, 1);
   await page.waitForTimeout(500);
@@ -1301,7 +1338,7 @@ async function pdfFlow(s, name, kind) {
   await page.reload();
   await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
   await inkLanded(s);
-  ok(await until(s, async () => await pdfDark(page, SHAPES[4], 15, 250) < 80) && await redMark(page), `${name}: PDF: the saved ink is there after a reload`);
+  ok(await until(s, async () => await pdfDark(page, SHAPES[4], 15, 250) < 80 && !!(await redMark(page))), `${name}: PDF: the saved ink is there after a reload`);
   ok(s.log.every((x) => !/\/(insert|remove|restore)$/.test(x.path)), `${name}: PDF: no page was added or removed`);
 }
 // the phone reads that PDF in its clean reader; nothing offers to write
@@ -1388,6 +1425,9 @@ async function run(name, ctxOpts, phone) {
       await steadyPages(s, name);
       await pagesFlow(s, name, false);
       await netFlow(s, name);
+      await R(page, "toolPen").click();
+      await drawLine(page, 900);
+      await savedDot(s);
       const pdfAgain = page.waitForRequest((r) => /\/ui\/api\/documents\/nb-inbox\?v=1/.test(r.url()), { timeout: 8000 }).then(() => true, () => false);
       await R(page, "done").click();
       ok(await until(s, async () => (await page.locator(".ink-ed").count()) === 0) && !page.url().includes("edit=1"), `${name}: Done goes back to the reader, ?edit=1 cleared`);

@@ -7,8 +7,8 @@ import "./inkCanvas.css";
 // InkEditor the notebook page Mike can write on, over the whole screen, opened on page `page`.
 // unified: the one-screen reader and editor of the Mac and iPad (pen: open with a pen picked; `tags`
 // goes in its bar; onBack: ‹ to the folder); else the phone's editor over its reader.
-// loadPdf(): a promise of the document's PDF (pdf.js), whose page shows until the strokes land; asked
-// again after pages were added or removed. pdfDoc: it is a PDF, loadBase(n, hash) its page n without strokes. onPage(n): the page turned; onInfo({pages});
+// loadPdf(): a promise of the document's PDF (pdf.js), whose page shows until the strokes land; asked for
+// when a page needs it, again after pages were added or removed. pdfDoc: it is a PDF, loadBase(n, hash) its page n without strokes. onPage(n): the page turned; onInfo({pages});
 // onTool(reading); onClose(changed): the phone's Done; onReady(editor): go(n) turns the page.
 export default function InkEditor({ file, page, title, path, unified, pen, tags, loadPdf, pdfDoc, loadBase, ...on }) {
   const root = useRef(null);
@@ -24,7 +24,7 @@ export default function InkEditor({ file, page, title, path, unified, pen, tags,
     const ed = mountInkEditor(el, {
       docId: file.id, page, api, title, path, unified, pen, pdfDoc, loadBase,
       thumb: (k) => `${api}/edit/docs/${encodeURIComponent(file.id)}/thumbs/${k}`,
-      pdf: loadPdf(), reloadPdf: loadPdf,
+      pdf: loadPdf,
       onPage: tell("onPage"), onInfo: tell("onInfo"), onTool: tell("onTool"),
       onClose: tell("onClose"), onBack: tell("onBack"), onDownload: tell("onDownload"),
     });

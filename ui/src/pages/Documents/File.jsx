@@ -11,6 +11,8 @@ import { canEdit, editParam, folderPath, readPdfAccess, withEditParam, writePdfA
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
+import PagePeek, { keepPeek } from "./PagePeek";
+import { cacheGet, cachePut, viewKey } from "../../common/pageCache";
 import Navbar from 'react-bootstrap/Navbar';
 import { FaChevronRight, FaChevronLeft, } from "react-icons/fa6";
 import { AiOutlineDownload } from "react-icons/ai";
@@ -21,7 +23,7 @@ import apiservice from "../../services/api.service"
 import NameTag from "../../components/NameTag"
 
 import { pdfjs, Document, Page } from "react-pdf";
-import { openPdf } from "./pdfRange";
+import { openPdf, pdfPieces } from "./pdfRange";
 // import 'react-pdf/dist/Page/AnnotationLayer.css';
 // import 'react-pdf/dist/Page/TextLayer.css';
 // import 'react-pdf/dist/Page/TextLayer.css';
@@ -79,26 +81,49 @@ export default function FileViewer({ file, onSelect }) {
   }, [file.id, isPdf, phone]);
   const editor = useRef(null);
   // set the page and keep the address in step (replace: paging adds no history)
+  const paged = useRef(null);  // the page turned to before the document was here
   const goTo = (n) => {
+    if (!loaded) paged.current = n;
     if (unified) { if (editor.current) editor.current.go(n); return; }
     setPage(n);
     history.replace({ search: withPageParam(history.location.search, n) });
   };
   // Without ?page= the viewer resumes where this document was last looked at
   // (web viewer on any browser, or the tablet, whichever is newer).
+  // This browser's own copy opens at once; if the document was looked at
+  // elsewhere since, it moves there when the server says so, unless Mike has
+  // touched anything by then.
   // resume: undefined while asking, then a page or null (page 1).
   const fromUrl = useRef(wantedPage.current !== null);
-  const [resume, setResume] = useState(fromUrl.current ? null : undefined);
+  const [local] = useState(() => (fromUrl.current ? null : readLocalPage(file.id)));
+  const [resume, setResume] = useState(fromUrl.current ? null : local ? local.page : undefined);
+  const [asked, setAsked] = useState(fromUrl.current);  // the server's answer is in, or not coming
+  const jump = useRef(null);
+  jump.current = (n) => { if (loaded || unified) goTo(n); };
   useEffect(() => {
     if (fromUrl.current) return;
-    let live = true;
-    const local = readLocalPage(file.id);
-    const settle = (server) => { if (live) setResume((r) => (r === undefined ? resumePage(server, local) : r)); };
+    let live = true, touched = false;
+    const touch = () => { touched = true; };
+    window.addEventListener("pointerdown", touch, true);
+    window.addEventListener("keydown", touch, true);
+    const settle = (server) => {
+      if (!live) return;
+      const n = resumePage(server, local);
+      setResume((r) => (r === undefined || !touched ? n : r));
+      if (local && !touched && n !== local.page) jump.current(n);
+      setAsked(true);
+    };
     // a slow answer must not hold the page back for long
-    const timer = setTimeout(() => settle(null), 2000);
+    const timer = setTimeout(() => (local ? setAsked(true) : settle(null)), local ? 5000 : 2000);
     apiservice.getViewPosition(file.id).then(settle).catch(() => settle(null));
-    return () => { live = false; clearTimeout(timer); };
-  }, [file.id]);
+    return () => {
+      live = false; clearTimeout(timer);
+      window.removeEventListener("pointerdown", touch, true);
+      window.removeEventListener("keydown", touch, true);
+    };
+  }, [file.id, local]);
+  // bumped after an edit, so the PDF is fetched again with the new ink
+  const [rev, setRev] = useState(0);
   const pdfRef = useRef(null);
   const [numPages, setNumPages] = useState(null);
   // the one-screen reader opens on the resume page and reports the page count itself
@@ -121,7 +146,7 @@ export default function FileViewer({ file, onSelect }) {
   // first page once both the page count and the resume page are known
   useEffect(() => {
     if (loaded || numPages === null || resume === undefined) return;
-    const want = fromUrl.current ? wantedPage.current : resume;
+    const want = paged.current ?? (fromUrl.current ? wantedPage.current : resume);
     const n = clampPage(want ?? 1, numPages);
     setPages(numPages);
     setPage(n);
@@ -136,7 +161,7 @@ export default function FileViewer({ file, onSelect }) {
   const pagesNow = useRef(0);
   pagesNow.current = pages;
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !asked) return;  // before that, the server's copy may be the newer one
     writeLocalPage(file.id, page);
     pendingSave.current = page;
     const timer = setTimeout(() => {
@@ -144,7 +169,7 @@ export default function FileViewer({ file, onSelect }) {
       apiservice.putViewPosition(file.id, page, pages).catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
-  }, [file.id, page, pages, loaded]);
+  }, [file.id, page, pages, loaded, asked]);
   useEffect(() => {
     const flush = () => {
       const p = pendingSave.current;
@@ -161,6 +186,28 @@ export default function FileViewer({ file, onSelect }) {
       if (n >= 1 && n <= pages) pdfRef.current.getPage(n).catch(() => {});
     }
   }, [page, pages, loaded]);
+  // on the phone the pen is behind Write: have the page's strokes here by then
+  useEffect(() => {
+    if (!loaded || !writable || unified || editing) return undefined;
+    const t = setTimeout(async () => {
+      const v = await apiservice.pageInk(file.id, page).catch(() => null);
+      if (v) cachePut(viewKey(file.id, page), v);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [file.id, page, loaded, writable, unified, editing, rev]);
+  // no connection: the pages this browser has pictures of, until it is back
+  const [offline, setOffline] = useState(false);
+  const onLoadError = () => { if (!pdfRef.current) setOffline(true); };
+  // the page on screen, also before the document's page count is known
+  const shown = loaded ? page : paged.current ?? (fromUrl.current ? wantedPage.current : resume || 1);
+  useEffect(() => {
+    if (!offline) return undefined;
+    const again = () => { setOffline(false); setRev((r) => r + 1); };
+    const t = setInterval(again, 20000);
+    window.addEventListener("online", again);
+    return () => { clearInterval(t); window.removeEventListener("online", again); };
+  }, [offline]);
+  const onDrawn = (canvas) => keepPeek(file.id, page, pages, canvas);
   // the page field: a draft while typing, committed on Enter or blur
   const [draft, setDraft] = useState(String(page));
   useEffect(() => { setDraft(String(page)); }, [page]);
@@ -237,8 +284,6 @@ export default function FileViewer({ file, onSelect }) {
     return () => resizeObserver.disconnect();
   }, [isMobile]);
 
-  // bumped after an edit, so the PDF is fetched again with the new ink
-  const [rev, setRev] = useState(0);
   const setEditing = (on) => history.replace({ search: withEditParam(history.location.search, on) });
   const onEditPage = (n) => {
     setPage(n);
@@ -273,9 +318,8 @@ export default function FileViewer({ file, onSelect }) {
       .catch(() => {})
   }
 
-  // Range loading: the server answers with Content-Length and Accept-Ranges,
-  // so pdf.js reads the cross-reference table and then only the objects of the
-  // pages it draws, instead of downloading the whole file first.
+  // Range loading: pdf.js reads the cross-reference table and then only the
+  // objects of the pages it draws, instead of downloading the whole file first.
   let options = useMemo(()=> {
     return {
       worker: new pdfjs.PDFWorker(),
@@ -284,13 +328,25 @@ export default function FileViewer({ file, onSelect }) {
     }
   },[pdfjs])
 
-  // the document's PDF for the editor: the page image until its strokes land. Asked again (a new
+  // the phone's and the plain reader's PDF, piece by piece from the first request (pdfRange). After an edit
+  // the old one stays until the new one is here.
+  const [pdfFile, setPdfFile] = useState(undefined);
+  useEffect(() => {
+    if (unified) return undefined;
+    let live = true;
+    const lost = () => { if (live) { pdfRef.current = null; setPdfFile(undefined); setOffline(true); } };
+    const pieces = pdfPieces(pdfjs, pdfUrl, lost);
+    pieces.promise.then((f) => { if (live) setPdfFile(f); }, () => { if (live) onLoadError(); });
+    return () => { live = false; pieces.destroy(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pdfUrl, unified]);
+
+  // the document's PDF for the editor: the page image until its strokes land. `again` (a new
   // address, past the browser's copy) once pages were added or removed; the one before it still shows
   // the pages meanwhile, so it goes only when the new one is here.
   const pdfTasks = useRef([]);
-  const pdfAsk = useRef(0);
-  const loadPdf = () => {
-    const url = pdfAsk.current++ ? `${downloadUrl}?v=${Date.now()}` : pdfUrl;
+  const loadPdf = (again) => {
+    const url = again ? `${downloadUrl}?v=${Date.now()}` : pdfUrl;
     const task = openPdf(pdfjs, url, { worker: options.worker });
     const drop = (t) => { t.destroy().catch(() => {}); };
     // one asked for but not here yet is out of date: only the newest that landed stays, and this one
@@ -317,7 +373,7 @@ export default function FileViewer({ file, onSelect }) {
   const onEditorReady = (ed) => {
     if (!ed) for (const t of baseTasks.current.splice(0)) t.destroy().catch(() => {});
     editor.current = ed;
-    if (!ed) { for (const t of pdfTasks.current.splice(0)) t.destroy().catch(() => {}); pdfAsk.current = 0; }
+    if (!ed) { for (const t of pdfTasks.current.splice(0)) t.destroy().catch(() => {}); }
   };
   const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage };
   const toFolder = () => onSelect(file.from || file.parent);
@@ -339,8 +395,10 @@ export default function FileViewer({ file, onSelect }) {
   if (touchReader && file) {
     return (
       <>
-      <MobileReader file={file} page={page} pages={pages} loaded={loaded} goTo={goTo}
-        documentProps={{ file: pdfUrl, onLoadSuccess, options }}
+      <MobileReader file={file} page={shown} pages={pages} loaded={loaded} goTo={goTo}
+        documentProps={{ file: pdfFile, onLoadSuccess, onLoadError, options }}
+        offline={offline} onDrawn={onDrawn}
+        onPeekPages={(n) => { if (!loaded) setPages(n); }}
         onWrite={writable ? () => setEditing(true) : null}
         onBack={toFolder}
         docTagList={docTagList} pageTags={pageTags} pageId={pageId} tagged={tagged}
@@ -416,11 +474,14 @@ export default function FileViewer({ file, onSelect }) {
       {file && (
         <div ref={parent} style={{height: isMobile ? "auto" : "95%"}} data-testid="page-area"
           onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-		  <Document file={pdfUrl} onLoadSuccess={onLoadSuccess} options={options}>
+		  <Document file={pdfFile} onLoadSuccess={onLoadSuccess} onLoadError={onLoadError} options={options}
+            {...Object.fromEntries(["loading", "noData", "error"].map((k) => [k, <PagePeek key={k} docId={file.id} page={shown}
+              style={isMobile ? { width: "100%" } : { height }} none={<div>{k === "error" || (k === "noData" && offline) ? "No connection home, and this page is not kept on this device yet." : "Loading…"}</div>} />]))}>
             {loaded && <Page pageNumber={page}
               {...(isMobile ? { width: width || undefined } : { height })}
               renderAnnotationLayer={false}
               renderTextLayer={false}
+              onRenderSuccess={() => onDrawn(parent.current && parent.current.querySelector(".react-pdf__Page canvas"))}
             />}
           </Document>
         </div>

@@ -9,6 +9,11 @@
 // Pages (mockup 2026-12-22): add a blank page after/before one, remove one (the tablet's own
 // "deleted" mark, ink kept: a 10 s Undo toast, then the Removed pages panel restores it).
 //
+// Nothing waits for the network (2026-12-28): a page seen before shows from this browser's own copy
+// (pageCache) and can be written on at once, while the server is asked for the page as it is now
+// (`fresh`). A save always waits for that answer. What is not saved yet is also in localStorage
+// (outbox), so turning the page, leaving or a lost connection keeps it, and it is sent later.
+//
 // PDFs rm-pages lets Mike write on (opts.pdfDoc) open here too: the PDF page stays under the live ink. The
 // document's own PDF already holds the ink it was rendered with, so a written page gets its background
 // without strokes (pages/{n}/base.pdf). No ruled lines, no page adds or removes, no ☑.
@@ -18,6 +23,8 @@
 // GET {api}/edit/docs/{doc}/pages/{n} drawn as rmc draws them; rm-pages turns the edits into ink.
 import { Saver, afterSave, shiftPages } from "./inkEdit";
 import { swipeStep } from "./scrub";
+import { cacheForget, cacheGet, cachePut, viewKey } from "../../common/pageCache";
+import { dropSent, holdPage, keptKey, listKept, oneSave, readKept, saveBody, sendAll, unsaved, writeKept } from "./outbox";
 
 // the bar's icons, drawn here: as characters each device picks its own font (tofu boxes, or colour emoji on an iPad)
 const icon = (d) => '<svg class="ie-svg" viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
@@ -37,7 +44,9 @@ const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebo
 // rm-pages edits a page's ink file; a page never written on has none yet
 const EMPTY_PAGE = "This page is still empty on the tablet and can't be written on here yet. Add a page with ⋯ and write there.";
 const LOAD_TIMEOUT_MS = 20000;  // a page GET that has not answered by then failed (network), with Retry
-const INK_DELAY_MS = 300;       // reading: the page's strokes are fetched this long after landing on it
+const INK_DELAY_MS = 300;       // turning pages in read: the page's strokes are asked for this long after landing on it
+const AHEAD_MS = 400;           // the pages next to this one are fetched this long after it landed
+const AGAIN_MS = 15000;         // a saved copy on screen and no answer: asked again this often
 
 // document id -> its thumbnails' address suffix once its pages were added or removed: kept for the tab, as the
 // browser holds a thumbnail for a minute and page numbers no longer mean the same pages
@@ -109,9 +118,9 @@ const HTML = `
 // phone's full-screen editor with Done), pen (open with a pen picked, ?edit=1), title, path,
 // pdfDoc (the document is a PDF: see above), loadBase(n, hash) (a promise of the pdf.js document of page n
 // without its strokes),
-// pdf (a promise of the document's pdf.js PDFDocumentProxy: the page image shown at once),
-// onTool(reading) (the tool changed between reading and writing),
-// reloadPdf() (a fresh one after pages moved), onPage(n), onClose(changed), onBack(), onInfo({pages}),
+// pdf(again) (a promise of the document's pdf.js PDFDocumentProxy, again: past the browser's copy: the page image shown
+// until the strokes land; not asked for while pages show from their saved copy),
+// onTool(reading) (the tool changed between reading and writing), onPage(n), onClose(changed), onBack(), onInfo({pages}),
 // onSaved(), onDownload("pdf" | "rmdoc").
 export function mountInkEditor(root, opts) {
   const { docId, api, thumb, onPage, onClose } = opts;
@@ -157,24 +166,30 @@ export function mountInkEditor(root, opts) {
   let undoStack = [];           // local changes, and {kind: "saved", editId} for each save
   let cur = null, closed = false, changed = false, undoing = false;
   let state = "idle";           // saved status: idle | dirty | saving | saved | error
-  let lastError = "";
+  let lastError = "", offline = false;  // offline: the last save failed for want of a connection
   let pagesRev = lastRev.get(docId) || 0;  // changed by every page add/remove/restore: a page number's thumbnail address is new
   let pageBusy = false;
   let pagesOk = unified && !isPdf;        // pages can be added/removed: what the last page view said (the reader mounts this only on writable notebooks)
   let sel = new Set(), anchor = 0; // thumbnails picked with shift-/⌘-click (Mac filmstrip)
-  // the page before its ink lands: the PDF page image, or (a page saved in this visit) its last strokes
+  // the page before its ink lands: the PDF page image, or its strokes as last seen (seen, pageCache)
   // pdfAt: after pages were added or removed, page n -> its number in the PDF at hand (0: not in it), until
   // the PDF fetched again after that (nextPdf) lands; null: the same numbers
-  let pdfP = opts.pdf || null, pdfAt = null, nextPdf = null;
-  let pageCount = 0, bgImg = null, bgTok = 0, ghost = null;
-  const seen = new Map();       // n -> the view after the last save here (the PDF is older than that)
+  let pdfP = null, pdfAt = null, nextPdf = null, pdfOld = false;  // pdfOld: the browser's own copy of the PDF is out of date
+  let pageCount = 0, bgImg = null, bgTok = 0;
+  const seen = new Map();       // n -> the page's view as last shown, saved or fetched ahead in this visit
+  const ahead = new Set();      // pages fetched ahead (asked once)
+  let fresh = false;            // view is the server's answer of this visit to the page, not a saved copy
+  let restored = new Set();     // outbox keys already put back on this page
+  let gone = 0;                 // how often in a row the server said there is no such page
+  let asks = 0, asking = null;  // the newest page GET: an older one's answer is dropped
+  let stored = true;            // what is not saved yet is safely in localStorage
   // PDFs: n -> {hash, doc}: the page without its strokes, as of hash (doc null: the document's own PDF is
   // clean, the page has no ink); bgClean: the image on screen came from there
   const bases = new Map();
   let bgClean = false, sized = !isPdf;  // sized: the page's size is known, so a point on screen is a point on the page
   const pdfIds = new Map();     // n -> ids of the strokes the page image shows (a page with typed text keeps its image)
-  let inkTimer = 0, loadingN = 0, penInfo = null;
-  let failedLoad = false;       // the page's ink did not load (Retry); new strokes still wait
+  let inkTimer = 0, aheadTimer = 0, againTimer = 0, loadingN = 0, penInfo = null;
+  let failedLoad = false;       // the page's ink did not load (Retry, or a saved copy shows); new strokes still wait
   let sideOn = typeof prefs.side === "boolean" ? prefs.side : (root.clientWidth || window.innerWidth) >= 900;
 
   const url = (k = n) => `${api}/edit/docs/${encodeURIComponent(docId)}/pages/${k}`;
@@ -186,11 +201,12 @@ export function mountInkEditor(root, opts) {
   function showSaved() {
     const el = $("saved");
     const c = changes();
-    const s = view && !view.editable ? "" : state === "error" ? "Not saved" : state === "saving" ? "Saving…"
-      : c ? (view ? "Editing" : "Waiting for the page ink") : state === "saved" ? "Saved ✓" : "";
+    const s = view && !view.editable ? "" : state === "error" && !(offline && stored) ? "Not saved" : c && (offline || (failedLoad && view)) && stored ? "Kept on this device"
+      : state === "saving" ? "Saving…" : c ? (view ? "Editing" : "Waiting for the page ink") : view && !fresh && failedLoad ? "Saved copy" : state === "saved" ? "Saved ✓" : "";
     el.querySelector(".ie-st").textContent = s;
-    el.className = state === "error" ? "err" : state === "saved" && !c ? "ok" : s ? "busy" : view && view.editable ? "ok" : "";
-    el.title = state === "error" ? "Not saved: " + lastError : s ? s + " · saves by itself a moment after you lift the pen" : "";
+    el.className = s === "Not saved" ? "err" : state === "saved" && !c ? "ok" : s ? "busy" : view && view.editable ? "ok" : "";
+    el.title = s === "Not saved" ? "Not saved: " + lastError : s === "Kept on this device" ? "No connection home. It is sent as soon as there is one."
+      : s === "Saved copy" ? "No connection home. This is the page as this device last had it." : s ? s + " · saves by itself a moment after you lift the pen" : "";
   }
   function refreshButtons() {
     $("hist").hidden = tool === "read" && !undoStack.length && !redoStack.length;
@@ -208,37 +224,43 @@ export function mountInkEditor(root, opts) {
   }
   for (const r of ["toolErase", "check"]) $(r).dataset.title = $(r).title;
   function idleStatus() {
-    if (state === "error") { setStatus("Could not save: " + lastError + " Trying again…"); return; }
+    if (state === "error") {
+      setStatus(offline && stored ? "No connection home. Your strokes are kept on this device and sent when it is back." : "Could not save: " + lastError + " Trying again…");
+      return;
+    }
     const mac = mode === "mac" ? " · ⌘Z undo · Esc read" : "";
     if (!view) {
       if (failedLoad) setStatus("Page " + n + " ink did not load." + (changes() ? " Your new strokes are kept." : ""));
       else setStatus(tool === "read" ? "Reading · loading the ink for this page…" : "Writing · new strokes save once the page ink arrives");
       return;
     }
+    if (!fresh) { setStatus(failedLoad ? "No connection home. This is the page as this device last had it; you can write on it." : "Saved copy · looking for changes…"); return; }
     const k = view.strokes.length + " strokes";
     if (!view.editable) setStatus(k + " · read-only");
     else if (tool === "read") setStatus("Reading · " + k + " · pick a pen to write");
     else setStatus(k + " · saves by itself" + mac);
   }
-  // Strokes written before the page's ink landed exist only in this browser: they are also put in
-  // localStorage, so a closed tab or an iPad that dropped the app in the background does not lose them.
-  // Opening the page again puts them back and saves them.
-  const keptKey = (k) => "rmEdit.kept.v1:" + docId + ":" + k;
+  // What is not saved yet is in localStorage at every moment, under the page's id once it is known
+  // (else its number); what the outbox has for this page is put back on it.
+  const myKey = () => keptKey(docId, n, view && view.page_id);
   function keep() {
-    try {
-      if ((!view || !view.editable) && (added.length || texts.length)) {
-        localStorage.setItem(keptKey(n), JSON.stringify({ added: added.map((a) => ({ p: a.p, st: a.st })), texts }));
-      } else localStorage.removeItem(keptKey(n));
-    } catch (e) { /* private mode or full: they are still on screen */ }
+    stored = writeKept(myKey(), { added: added.map((a) => ({ p: a.p, st: a.st })), erased: [...erased], texts,
+      doc: docId, n, pageId: view ? view.page_id : null });
+    if (stored && view) writeKept(keptKey(docId, n), { added: [], erased: [], texts: [] });
+    return stored;
   }
-  function putBack() {
-    let k = null;
-    try { k = JSON.parse(localStorage.getItem(keptKey(n)) || "null"); } catch (e) { /* unreadable */ }
-    if (!k || !Array.isArray(k.added)) return;
-    added = k.added.map((a) => ({ p: a.p, st: a.st || {}, seg: penSeg(xy(a.p), a.st || {}) }));
-    texts = Array.isArray(k.texts) ? k.texts : [];
-    if (added.length) undoStack.push({ kind: "add", list: [...added] });
-    for (const t of texts) undoStack.push({ kind: "text", t });
+  function putBack(key) {
+    if (restored.has(key)) return;
+    restored.add(key);
+    const k = readKept(key);
+    if (!k) return;
+    const list = k.added.map((a) => ({ p: a.p, st: a.st || {}, seg: penSeg(xy(a.p), a.st || {}) }));
+    added.push(...list);
+    texts.push(...k.texts);
+    for (const id of k.erased) erased.add(id);
+    if (list.length) undoStack.push({ kind: "add", list });
+    if (k.erased.length) undoStack.push({ kind: "erase", items: k.erased.map((id) => ({ id })) });
+    for (const t of k.texts) undoStack.push({ kind: "text", t });
     if (changes()) state = "dirty";
   }
   function touched() {  // a change: save once the pen rests
@@ -387,7 +409,7 @@ export function mountInkEditor(root, opts) {
     const bgIds = pdfIds.get(n) || new Set();
     const over = view && view.typed && bgImg && !erased.size && view.strokes.length >= bgIds.size
       && [...bgIds].every((id) => view.strokes.some((s) => s.id === id));
-    const v = view || ghost;
+    const v = view;
     // on a PDF the image always stays; strokes it already holds are not drawn twice
     const held = isPdf ? (bgImg && !bgClean ? bgIds : new Set()) : over ? bgIds : null;
     if ((!v || over || isPdf) && bgImg) {  // the PDF page until the strokes land, at the same place and size
@@ -414,10 +436,11 @@ export function mountInkEditor(root, opts) {
     if (cur && cur.p.length && isDraw(tool)) drawSeg(lctx, penSeg(xy(cur.p), cur.st));
   }
   // the page image from the PDF (pdf.js), drawn once at the canvas's size; a newer call wins
-  const needsImage = () => { const v = view || ghost; return isPdf || !v || !!v.typed; };
+  const needsImage = () => isPdf || !view || !!view.typed;
   async function drawBg(k) {
-    if (!pdfP) return;
+    if (!opts.pdf) return;
     const tok = ++bgTok;
+    const p = pdfP ??= opts.pdf(pdfOld);
     try {
       const b = bases.get(k);
       if (b && b.doc) {
@@ -426,7 +449,7 @@ export function mountInkEditor(root, opts) {
         if (doc) { await drawPage(doc, 1, k, tok, true); return; }
         bases.delete(k);  // not to be had: asked again on the next visit; until then the document's own PDF
       }
-      const doc = await pdfP;
+      const doc = await p;
       if (tok !== bgTok || closed) return;
       const pdfNo = (m) => (pdfAt ? pdfAt[m - 1] || 0 : m >= 1 && m <= doc.numPages ? m : 0);
       if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount); return; } }
@@ -435,7 +458,9 @@ export function mountInkEditor(root, opts) {
       if (tok !== bgTok || closed) return;
       // the neighbours' data ahead of time (range requests), so paging stays instant
       for (const m of [pdfNo(k + 1), pdfNo(k - 1)]) if (m) doc.getPage(m).catch(() => {});
-    } catch (e) { /* no image: the ruled page until the strokes land */ }
+    } catch (e) {  // no image: the ruled page until the strokes land; asked for again by the next page that needs it
+      if (p && pdfP === p) { pdfP = null; pdfAt = null; }
+    }
   }
   // page `at` of doc on screen, as page k
   async function drawPage(doc, at, k, tok, clean) {
@@ -699,8 +724,8 @@ export function mountInkEditor(root, opts) {
       const j = await r.json().catch(() => ({}));
       undoStack.pop();
       if (r.ok) rebase(n, view && view.hash, j.hash);
-      if (r.ok) { changed = true; if (h.sent) redoStack.push({ kind: "resave", sent: h.sent }); await load(); if (view) seen.set(n, view); state = "saved"; setStatus("Undone."); }
-      else if (r.status === 409) { await load(); setStatus("Can't undo that: the page changed on the tablet since."); }
+      if (r.ok) { changed = true; if (h.sent) redoStack.push({ kind: "resave", sent: h.sent }); await load(true); state = "saved"; setStatus("Undone."); }
+      else if (r.status === 409) { await load(true); setStatus("Can't undo that: the page changed on the tablet since."); }
       else setStatus("Undo failed: " + (j.error || "HTTP " + r.status));
     } catch (e) { setStatus("Undo failed: " + e.message); }
     undoing = false; refreshButtons();
@@ -873,7 +898,9 @@ export function mountInkEditor(root, opts) {
   function loadFailed(why) {
     failedLoad = true;
     heads(); strip();
-    banner("Page " + n + " ink did not load: " + why + "." + (changes() ? " Your new strokes are kept." : ""), retryLoad);
+    againTimer = setTimeout(() => { if (failedLoad) load(); }, AGAIN_MS);
+    // with a copy from last time on screen there is nothing to do for Mike: the bar says it is one
+    if (!view) banner("Page " + n + " ink did not load: " + why + "." + (changes() ? " Your new strokes are kept." : ""), retryLoad);
     refreshButtons(); idleStatus();
   }
   const retryLoad = () => { banner(""); load(); };
@@ -892,31 +919,55 @@ export function mountInkEditor(root, opts) {
   async function go(m) {
     const c = count();
     if (m < 1 || (c && m > c) || m === n) return;
-    if (changes() && !(await saver.flush())) {
-      banner(view ? "This page is not saved yet. Trying again; turn the page once it says Saved."
-        : "This page's ink has not loaded yet; your strokes save once it does. Turn the page after that.", failedLoad ? retryLoad : null);
+    // what is not saved yet goes on by itself: sent now, or later from the outbox
+    if (changes() && !keep() && !(await saver.flush())) {
+      banner("This page is not saved yet. Trying again; turn the page once it says Saved.", failedLoad ? retryLoad : null);
       return;
     }
+    const pending = changes() > 0;
+    if (pending && view && fresh) saver.flush();
     enterPage(m);
+    if (pending && !saver.busy) sendAll(api);
     if (onPage) onPage(n);
   }
-  // show page m at once (the PDF image, or its last strokes saved here), its ink after INK_DELAY_MS
-  // (at once while writing, or with now); returns the ink load when now
+  // show page m at once (its strokes as last seen, else the PDF image) and ask for its ink after
+  // INK_DELAY_MS (at once while writing, or with now); returns the ink load when now
   function enterPage(m, now) {
-    n = m; view = null; bgImg = null; pdfBox = null; bgClean = false; ghost = seen.get(m) || null;
-    added = []; erased = new Set(); texts = []; undoStack = []; redoStack = []; state = "idle";
-    failedLoad = false; banner(""); cur = null;
-    putBack();
-    clearTimeout(inkTimer); inkTimer = 0; loadingN = 0;
-    heads();
+    n = m; view = null; fresh = false; bgImg = null; pdfBox = null; bgClean = false;
+    added = []; erased = new Set(); texts = []; undoStack = []; redoStack = []; state = "idle"; offline = false;
+    failedLoad = false; banner(""); cur = null; restored = new Set();
+    clearTimeout(inkTimer); clearTimeout(aheadTimer); clearTimeout(againTimer); inkTimer = 0; loadingN = 0; asks++; gone = 0;
+    holdPage(docId, n);
+    putBack(keptKey(docId, n));
     // a PDF page not seen yet: the last page's size until its own is known
-    sized = !isPdf || !!(ghost && ghost.geom);
-    if (!setBox(ghost ? extent(ghost) : isPdf ? box : PAGE)) redraw();
-    strip(); refreshButtons(); idleStatus();
-    if (needsImage()) drawBg(m);
+    sized = !isPdf;
+    if (seen.has(m)) showView(seen.get(m), false);
+    else {
+      heads();
+      if (!setBox(isPdf ? box : PAGE)) redraw();
+      strip(); refreshButtons(); idleStatus();
+      cacheGet(viewKey(docId, m)).then((v) => {
+        if (closed || n !== m || view) return;
+        if (v) showView(v, false);
+        if (needsImage()) drawBg(m);
+      });
+    }
+    if (view && needsImage()) drawBg(m);
     if (now) return load();
     inkTimer = setTimeout(() => { inkTimer = 0; load(); }, tool === "read" ? INK_DELAY_MS : 0);
     return Promise.resolve(true);
+  }
+  // the pages next to this one, so that turning to them shows their ink at once
+  async function fetchAhead() {
+    for (const m of [n + 1, n - 1]) {
+      if (m < 1 || m > count() || ahead.has(m) || closed) continue;
+      ahead.add(m);
+      const at = pagesRev;
+      try {
+        const { r, j } = await getJSON(url(m));
+        if (r.ok && at === pagesRev && !closed && n !== m) { seen.set(m, j); cachePut(viewKey(docId, m), j); }
+      } catch (e) { ahead.delete(m); return; }
+    }
   }
   // Filmstrip images: each one is rendered on demand by rm-pages (~1-2 s), so asking for all of a
   // 50-page notebook at once left the strip blank for ~10 s. Load only thumbnails in or near view,
@@ -1009,29 +1060,73 @@ export function mountInkEditor(root, opts) {
   }
 
   // --- server -------------------------------------------------------------------------------
-  // page n's strokes. Changes not saved yet stay (strokes drawn before they landed get Mike's pen;
-  // erasures of strokes that are gone are dropped)
-  async function load() {
-    clearTimeout(inkTimer); inkTimer = 0;
-    const want = n;
-    loadingN = n; failedLoad = false;
-    if (!view) idleStatus();
+  // page n's strokes as the server has them now. Changes not saved yet stay (strokes drawn before they
+  // landed get Mike's pen; what the page has already is dropped: see outbox.unsaved). One GET at a time:
+  // whoever asks meanwhile gets that one's answer, unless the page was written since (again)
+  function load(again) {
+    if (asking && asking.n === n && asking.ask === asks && !again) return asking.p;
+    const mine = { n, ask: ++asks };
+    mine.p = loadNow(mine.ask).finally(() => { if (asking === mine) asking = null; });
+    asking = mine;
+    return mine.p;
+  }
+  async function loadNow(ask) {
+    clearTimeout(inkTimer); clearTimeout(againTimer); inkTimer = 0;
+    loadingN = n;
+    if (!view) failedLoad = false;
+    if (!fresh) idleStatus();
     let r, j;
     try { ({ r, j } = await getJSON(url())); }
     catch (e) {
-      if (!closed && want === n) { loadingN = 0; loadFailed(netError(e)); }
+      if (!closed && ask === asks) { loadingN = 0; loadFailed(netError(e)); }
       return false;
     }
-    if (closed || want !== n) return false;
+    if (closed || ask !== asks) return false;
     loadingN = 0;
-    if (!r.ok) { loadFailed(j.error || ("HTTP " + r.status)); return false; }
+    if (!r.ok) {
+      // the page of the saved copy is gone; a single 404 also comes while the tablet syncs
+      if (r.status === 404 && view && !fresh && ++gone > 2) {
+        keep(); cacheForget(docId); seen.clear();
+        view = null; added = []; erased = new Set(); texts = [];
+        redraw(); drawBg(n);
+      }
+      loadFailed(j.error || ("HTTP " + r.status));
+      return false;
+    }
+    failedLoad = false; gone = 0;
     if (!pdfIds.has(n)) pdfIds.set(n, new Set(j.strokes.map((s) => s.id)));
-    view = j; penInfo = j; ghost = null;
+    offline = false;
+    showView(j, true);
+    cachePut(viewKey(docId, n), j);
+    wantBase();
+    // strokes written while the ink loaded: save them now
+    if (changes() && view.editable && state !== "saving") touched();
+    clearTimeout(aheadTimer); aheadTimer = setTimeout(fetchAhead, AHEAD_MS);
+    return true;
+  }
+  // put a page view on screen: the server's answer (isFresh), or the copy kept from last time, which can
+  // be written on just the same
+  function showView(j, isFresh) {
+    if (view && view.page_id !== j.page_id) {  // pages moved elsewhere: what was written belongs to the page that showed
+      keep();
+      added = []; erased = new Set(); texts = []; undoStack = []; redoStack = [];
+    }
+    view = j; penInfo = j; fresh = isFresh;
+    holdPage(docId, n, j.page_id);
+    seen.set(n, j);
     if (!j.typed && !isPdf) bgImg = null;
     if (j.geom) sized = true;
     pagesOk = !!(j.editable && j.pages_editable);
-    keep();  // the kept copy goes: from here they save by themselves
-    const ids = new Set(view.strokes.map((s) => s.id)); erased = new Set([...erased].filter((id) => ids.has(id)));
+    putBack(keptKey(docId, n, j.page_id));
+    if (isFresh) {
+      const left = unsaved({ added, erased: [...erased], texts }, j);
+      if (left.added.length < added.length) {
+        undoStack = undoStack.map((h) => (h.kind === "add" ? { ...h, list: h.list.filter((a) => left.added.includes(a)) } : h)).filter((h) => h.kind !== "add" || h.list.length);
+      }
+      added = left.added; erased = new Set(left.erased);
+      if (state === "error" || state === "dirty") state = changes() ? "dirty" : "saved";
+    }
+    keep();
     for (const a of added) a.seg = penSeg(xy(a.p), a.st);
     heads();
     swatches();
@@ -1040,11 +1135,7 @@ export function mountInkEditor(root, opts) {
     $("synced").textContent = age === null ? "" : "last written on the tablet " + ago(age);
     banner(note());
     if (!setBox(extent(view))) redraw();
-    wantBase();
     strip(); refreshButtons(); idleStatus();
-    // strokes written while the ink loaded: save them now
-    if (changes() && view.editable && state !== "saving") touched();
-    return true;
   }
   function ago(min) {
     if (min < 60) return Math.max(1, Math.round(min)) + " min ago";
@@ -1054,23 +1145,39 @@ export function mountInkEditor(root, opts) {
   // one autosave: everything not saved yet, in one POST; true when the page is saved
   async function saveNow(retried) {
     if (!changes()) return true;
-    if (!view) { lastError = "the page ink has not loaded yet"; return false; }  // saved once it lands (load)
     if (cur) { saver.poke(); return true; }  // the pen is down: after it lifts
-    const sent = { added: [...added], erased: [...erased], texts: [...texts], depth: undoStack.length };
-    state = "saving"; refreshButtons();
-    const body = { base_hash: view.hash, add: sent.added.map((a) => ({ p: a.p, ...(a.st || {}) })), erase: sent.erased, texts: sent.texts };
-    let r, j;
-    try {
-      r = await fetch(url(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      j = await r.json().catch(() => ({}));
-    } catch (e) {
-      state = "error"; lastError = e.message; refreshButtons(); idleStatus();
+    // only onto the page as the server has it now: a saved copy may be older
+    if (!fresh && !(await load())) {
+      if (closed || !changes()) return true;
+      if (failedLoad) { state = "error"; offline = true; lastError = "no connection home."; refreshButtons(); idleStatus(); }
       return false;
     }
+    if (!changes() || cur) { if (cur) saver.poke(); return true; }
+    const pg = n, v = view, key = myKey(), here = () => pg === n && !closed;
+    const sent = { ...oneSave({ added, erased, texts }), depth: undoStack.length };
+    const all = sent.added.length === added.length && sent.erased.length === erased.size && sent.texts.length === texts.length;
+    state = "saving"; refreshButtons();
+    let r, j;
+    try {
+      r = await fetch(url(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(saveBody(v.hash, sent)) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      if (!here()) return true;  // the outbox has it
+      state = "error"; offline = true; lastError = "no connection home."; refreshButtons(); idleStatus();
+      return false;
+    }
+    offline = false;
     if (r.ok) {
       changed = true;
-      rebase(n, view.hash, j.hash);
-      undoStack = afterSave(undoStack, sent.depth, j.edit_id);
+      rebase(pg, v.hash, j.hash);
+      dropSent(key, sent);
+      if (closed) { added = []; erased = new Set(); texts = []; }
+      if (!here()) {  // the page was turned meanwhile: its copy gets the new strokes for the next visit
+        seen.delete(pg); ahead.delete(pg);
+        if (!closed) getJSON(url(pg)).then(({ r: r2, j: j2 }) => { if (r2.ok && n !== pg) { seen.set(pg, j2); cachePut(viewKey(docId, pg), j2); } }).catch(() => {});
+        return true;
+      }
+      undoStack = all ? afterSave(undoStack, sent.depth, j.edit_id) : undoStack;
       const top = undoStack.find((h) => h.kind === "saved" && h.editId === j.edit_id);
       if (top) top.sent = sent;  // what redo sends again after this save is undone
       // what came while the save was in flight stays pending
@@ -1081,15 +1188,18 @@ export function mountInkEditor(root, opts) {
       const gone = new Set(sent.erased);
       view = { ...view, hash: j.hash || view.hash, sentTexts: [...(view.sentTexts || []), ...sent.texts],
         strokes: [...view.strokes.filter((s) => !gone.has(s.id)), ...sent.added.map((a) => ({ id: "", tmp: true, seg: [a.seg], box: [0, 0, 0, 0] }))] };
+      seen.set(n, view);  // coming back to this page shows these strokes, not the older PDF
       state = changes() ? "dirty" : "saved";
-      await load();
-      if (view) seen.set(n, view);  // coming back to this page shows these strokes, not the older PDF
+      await load(true);
       if (opts.onSaved) opts.onSaved();
+      if (!here()) return true;
       state = changes() ? "dirty" : "saved"; refreshButtons(); idleStatus();
+      if (changes()) saver.poke();
       return true;
     }
+    if (!here()) return true;
     if (r.status === 409 && !retried) {  // the tablet wrote the page meanwhile: reload it under the changes, once
-      await load();
+      if (!(await load(true))) return !here();
       return saveNow(true);
     }
     state = "error"; lastError = j.error || "HTTP " + r.status;
@@ -1099,36 +1209,42 @@ export function mountInkEditor(root, opts) {
     refreshButtons(); idleStatus();
     return false;
   }
-  const saver = new Saver({ save: () => saveNow(false), onIdle: () => { if (!closed) refreshButtons(); } });
+  const saver = new Saver({ save: () => saveNow(false), onIdle: () => { if (closed) return; refreshButtons(); sendAll(api); } });
 
-  // save what is not saved yet; false when it could not be and Mike chose to stay
-  async function settle() {
+  // before leaving: what is not saved yet is kept (the outbox sends it); without localStorage, saved now,
+  // or false when that failed and Mike chose to stay. wait: Done on the phone, whose reader shows the PDF
+  // with the new ink next
+  async function settle(wait) {
     if (textBox.style.display === "block") commitText();
-    return !(changes() && !(await saver.flush()) &&
-      !window.confirm("Your last strokes are not saved (" + (lastError || "the connection is slow") + "). " +
-        (view ? "Leave anyway?" : "They stay in this browser and save when you open this page again. Leave?")));
+    if (!changes()) return true;
+    const kept = keep();
+    if (kept && !(wait && view && !failedLoad)) return true;
+    return (await saver.flush()) || kept || window.confirm("Your last strokes are not saved (" + (lastError || "the connection is slow") + "). Leave anyway?");
   }
   // the listeners and timers go (the host removes the DOM)
   function destroy() {
     if (closed) return;
     closed = true;
     saver.cancel();
-    clearTimeout(toastTimer); clearTimeout(inkTimer); bgTok++;
+    clearTimeout(toastTimer); clearTimeout(inkTimer); clearTimeout(aheadTimer); clearTimeout(againTimer); bgTok++;
+    holdPage(null);
     thumbs.reset();
     for (const f of off) f();
   }
   // the host goes away without asking (the browser's Back): what is not saved is sent now, or, when the
-  // page's ink never landed, kept for the next visit (keep)
+  // page is not known to be the server's, by the outbox
   function leave() {
     if (closed) return;
     const pending = changes() > 0;
     keep();
+    if (pending && fresh) saver.flush().then(() => sendAll(api));
     destroy();
-    if (pending && view) saver.flush();
+    if (pending && !fresh) sendAll(api);
   }
   async function close() {
-    if (closed || !(await settle())) return;
+    if (closed || !(await settle(true))) return;
     destroy();
+    sendAll(api);
     root.classList.remove("ink-ed", "mac", "ipad", "phone", "unified");
     root.innerHTML = "";
     if (onClose) onClose(changed);
@@ -1159,21 +1275,25 @@ export function mountInkEditor(root, opts) {
   function newRev() { pagesRev = Date.now(); lastRev.set(docId, pagesRev); $("strip").dataset.count = ""; }
   // the pages changed elsewhere, nobody knows how: everything is asked for again
   function moved() {
-    newRev(); stripImgs = []; seen.clear(); pdfIds.clear(); pageCount = 0; toldPages = 0;
-    nextPdf = null; pdfAt = null;
-    pdfP = opts.reloadPdf ? opts.reloadPdf() : null;
+    newRev(); stripImgs = []; seen.clear(); ahead.clear(); pdfIds.clear(); pageCount = 0; toldPages = 0;
+    cacheForget(docId);
+    nextPdf = null; pdfAt = null; pdfP = null; pdfOld = true;  // asked again when a page needs its image
   }
   // page k was added (by 1) or removed (by -1) here, `total` pages now: every other page keeps its picture,
   // strokes and PDF page under its new number, so nothing goes blank while the server draws the PDF again
   // (2026-12-28: over a slow link the whole notebook stayed white after an add or a remove).
-  // blank: the added page is a new, empty one
+  // blank: the added page is a new, empty one, else like this view
   function shifted(k, by, total, blank) {
     if (!pdfAt) pdfAt = Array.from({ length: count() }, (_, i) => i + 1);
     for (const list of [pdfAt, stripImgs]) {
       if (by > 0) list.splice(k - 1, 0, list === pdfAt ? 0 : null); else list.splice(k - 1, 1);
     }
     for (const m of [seen, pdfIds]) shiftPages(m, k, by);
-    if (blank) seen.set(k, { strokes: [], pdf_page: null });
+    if (blank) seen.set(k, { ...blank, hash: null, strokes: [], pdf_page: null, typed: false, tablet_changed_at: null });
+    ahead.clear();
+    for (const [m, v] of seen) seen.set(m, { ...v, n: m, page_count: total });
+    // this browser's saved pages are under their old numbers
+    cacheForget(docId).then(() => { for (const [m, v] of seen) if (v.hash) cachePut(viewKey(docId, m), v); });
     pageCount = total; view = null; shift = true;
     newRev();
   }
@@ -1181,8 +1301,9 @@ export function mountInkEditor(root, opts) {
   // the PDF with the pages as they are now; the one at hand shows until it lands (or stays, if it fails)
   function refreshPdf() {
     shift = false;
-    if (!opts.reloadPdf) return;
-    const p = nextPdf = opts.reloadPdf();
+    pdfOld = true;
+    if (!pdfP) { pdfAt = null; return; }  // no page needed it so far
+    const p = nextPdf = opts.pdf(true);
     p.then(() => {
       if (closed || nextPdf !== p) return;
       nextPdf = null; pdfP = p; pdfAt = null;
@@ -1198,6 +1319,10 @@ export function mountInkEditor(root, opts) {
     if (pageBusy || closed) return;
     hideMenu();
     if (changes() && !(await saver.flush())) { banner("This page is not saved yet. Try again once it says Saved."); return; }
+    // strokes that wait for a page known only by its number, which is about to change
+    const loose = () => listKept().some(({ entry: e }) => e.doc === docId && !e.pageId && !e.error);
+    if (loose()) await sendAll(api);
+    if (loose()) { banner("Strokes on another page are not sent yet. Try again in a moment."); return; }
     pageBusy = true; setStatus(what + "…");
     try {
       const to = await fn();
@@ -1224,7 +1349,7 @@ export function mountInkEditor(root, opts) {
     return pageOp("Adding a page", async () => {
       const info = await pageInfo(k);
       made = await post(url(k) + "/insert", { page_id: info.page_id, where });
-      shifted(made.n, 1, made.page_count, true);
+      shifted(made.n, 1, made.page_count, { ...info, page_id: made.page_id });
       return made.n;
     }).then((ok) => {
       if (ok && made) pageToast("New page " + made.n, () => pageOp("Undoing", async () => {
@@ -1458,15 +1583,18 @@ export function mountInkEditor(root, opts) {
   listen(window, "resize", () => { layout(); strip(); });
   // leaving the page: send what is not saved yet (keepalive survives the unload)
   listen(window, "pagehide", () => {
-    if (!changes() || !view || closed) return;
-    fetch(url(), { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_hash: view.hash, add: added.map((a) => ({ p: a.p, ...(a.st || {}) })), erase: [...erased], texts }) });
+    if (!changes() || closed) return;
+    keep();
+    if (!fresh || !view.editable) return;  // the outbox sends it next time
+    fetch(url(), { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify(saveBody(view.hash, oneSave({ added, erased, texts }))) }).catch(() => {});
   });
-  listen(window, "beforeunload", (ev) => { if (changes() || saver.busy) { saver.flush(); ev.preventDefault(); ev.returnValue = ""; } });
+  listen(window, "beforeunload", (ev) => { if (changes() && !keep()) { saver.flush(); ev.preventDefault(); ev.returnValue = ""; } });
+  // the connection is back: the page as it is now, then what waits
+  listen(window, "online", () => { if (failedLoad || !fresh) load(); else if (changes()) saver.flush(); });
   pickMode();
   layout();
   setTool(tool, true);
   setTimeout(() => { const t = $("toast"); if (t) t.style.opacity = "0"; }, 6000);
-  enterPage(n);
+  enterPage(n, true);
   return { close, leave, flush: () => saver.flush(), go, slots: { tags: $("tagsSlot") } };
 }

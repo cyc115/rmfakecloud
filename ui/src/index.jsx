@@ -4,8 +4,10 @@ import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import "./index.css";
 import { initGlitchtip } from "./common/glitchtip";
+import { registerShell } from "./common/shell";
 
 initGlitchtip();
+registerShell();
 
 const domNode = document.getElementById('root');
 const root = createRoot(domNode);
