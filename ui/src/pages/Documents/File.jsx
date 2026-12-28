@@ -7,7 +7,7 @@ import { swipeStep } from "./scrub";
 import MobileReader from "./MobileReader";
 import InkEditor from "./InkEditor";
 import TagPanel from "./TagPanel";
-import { canEdit, editParam, folderPath, withEditParam } from "./inkEdit";
+import { canEdit, editParam, folderPath, readPdfAccess, withEditParam, writePdfAccess } from "./inkEdit";
 import { Button, ButtonGroup, Dropdown } from "react-bootstrap";
 import { toast } from "react-toastify";
 import TagRow from "./TagRow";
@@ -54,13 +54,28 @@ export default function FileViewer({ file, onSelect }) {
   // phones and iPads: the clean full-screen reader
   const touchReader = useTouchReader();
   // the notebooks Mike may write in: read and written on one screen (InkEditor unified), except on a phone
-  const writable = canEdit(file);
-  const editing = writable && editParam(location.search);
+  // and the PDFs rm-pages lets him write on; a phone only reads those
   const phone = useIsPhone();
+  const isPdf = data.type === "pdf";
+  const [pdfOk, setPdfOk] = useState(() => isPdf && readPdfAccess(file.id));
+  const writable = canEdit(file) || (isPdf && pdfOk && !phone);
+  const editing = writable && editParam(location.search);
   const [unified, setUnified] = useState(writable && !phone);
   // a window made narrow keeps the screen it is on (strokes may be waiting there); a phone's reader in a
   // window made wide moves over, unless its editor is open
   useEffect(() => { if (writable && !phone && !editing) setUnified(true); }, [writable, phone, editing]);
+  useEffect(() => {
+    if (!isPdf || phone) return;
+    let live = true;
+    apiservice.editAccess(file.id).then((a) => {
+      if (!live) return;
+      writePdfAccess(file.id, !!a.editable);
+      setPdfOk(!!a.editable);
+      if (!a.editable) setUnified(false);
+      if (a.hint) toast.info(a.hint, { toastId: `pdf-hint-${file.id}` });
+    }).catch(() => {});  // no answer: the reader stays as it is; rm-pages refuses a write it does not allow
+    return () => { live = false; };
+  }, [file.id, isPdf, phone]);
   const editor = useRef(null);
   // set the page and keep the address in step (replace: paging adds no history)
   const goTo = (n) => {
@@ -278,11 +293,20 @@ export default function FileViewer({ file, onSelect }) {
     pdfTask.current.promise.catch(() => {});
     return pdfTask.current.promise;
   };
+  // one page of a PDF without its strokes, under the live ink
+  const baseTasks = useRef([]);
+  const loadBase = (n, hash) => {
+    const task = pdfjs.getDocument({ url: `${constants.ROOT_URL}/edit/docs/${file.id}/pages/${n}/base.pdf?v=${hash}`, worker: options.worker });
+    baseTasks.current.push(task);
+    task.promise.catch(() => {});
+    return task.promise;
+  };
   const onEditorReady = (ed) => {
+    if (!ed) for (const t of baseTasks.current.splice(0)) t.destroy().catch(() => {});
     editor.current = ed;
     if (!ed && pdfTask.current) { pdfTask.current.destroy().catch(() => {}); pdfTask.current = null; pdfAsk.current = 0; }
   };
-  const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, onReady: onEditorReady, onPage: onEditPage };
+  const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage };
   const toFolder = () => onSelect(file.parent);
 
   // Mac and iPad: a notebook Mike may write in is read and written on one screen; ?edit=1 opens it with

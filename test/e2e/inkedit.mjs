@@ -10,7 +10,7 @@
 // - the home-screen app: manifest, icons, viewport.
 //
 // Mocked (default): serves ui/dist and answers /ui/api/* in the browser, so nothing is written
-// anywhere.  npx pnpm@9 -C ui build && node test/e2e/inkedit.mjs     (ONLY=mac,ipad for some cases)
+// anywhere.  npx pnpm@9 -C ui build && node test/e2e/inkedit.mjs     (ONLY=mac,ipad for some cases, PDF=1 only the PDFs)
 // Live (read-only, no writes): RMFC_URL=https://remarkable.svc.mikechen.info RMFC_JWT_SECRET=...
 // DOC=<writable doc id> PAGE=1 LIVE=1 node test/e2e/inkedit.mjs  -- opens the notebook, checks the page
 // image, then the ink in its place, and no errors; every POST is blocked.
@@ -52,21 +52,45 @@ if (live) {
 const LONG = 2125, MARK = [600, 1780];  // its centre, page units
 // long: page 1 reaches down to y 2125, as rm-pages renders a page with ink below the tablet's edge
 function pdf(pages, long) {
-  const n = pages.length;
-  const kids = pages.map((_, i) => `${3 + 2 * i} 0 R`).join(" ");
-  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`];
-  pages.forEach((id, i) => {
+  const objs = pages.map((id, i) => {
     const H = long && i === 0 ? LONG : 1872;
     const ink = id.startsWith("new") ? "" : [300, 404, ...(H > 1872 ? [2100] : [])].map((y) => `202 ${H - y} m 502 ${H - y} l S `).join("");
     const c = `q 3.6 w 0 G ${ink}0.6 g ${MARK[0] + 702 - 20} ${H - MARK[1] - 20} 40 40 re f Q`;
-    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1404 ${H}] /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
+    return [`/MediaBox [0 0 1404 ${H}]`, c];
   });
+  return pdfFile(objs);
+}
+// a PDF file of [page attributes, content] pairs
+function pdfFile(list) {
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${list.map((_, i) => `${3 + 2 * i} 0 R`).join(" ")}] /Count ${list.length} >>`];
+  list.forEach(([attrs, c], i) => objs.push(`<< /Type /Page /Parent 2 0 R ${attrs} /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`));
   let s = "%PDF-1.4\n";
   const offs = objs.map((o, i) => { const at = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
   const xref = s.length;
   s += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
   s += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(s, "latin1");
+}
+// The PDF Mike may write on: one page of each shape, all sizes in PDF points. `marks` are printed squares,
+// [x, y in the file's own coordinates, colour, where a reader sees it: x from the left, y from the top];
+// the last two are written out by hand, not computed the way the viewer does it.
+const U = 227 / 72;  // the tablet's units per PDF point
+const RED = "1 0 0", BLUE = "0 0 1";
+const SHAPES = [
+  { name: "portrait", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [500, 92, BLUE, 500, 700]] },
+  { name: "portrait 2", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [500, 92, BLUE, 500, 700]] },
+  { name: "landscape", attrs: "/MediaBox [0 0 792 612]", w: 792, h: 612, marks: [[100, 512, RED, 100, 100], [700, 62, BLUE, 700, 550]] },
+  // turned a quarter clockwise: the file's bottom left corner is the top left one on screen
+  { name: "rotated", attrs: "/MediaBox [0 0 612 792] /Rotate 90", w: 792, h: 612, marks: [[100, 100, RED, 100, 100], [500, 700, BLUE, 700, 500]] },
+  { name: "cropped", attrs: "/MediaBox [0 0 612 792] /CropBox [50 60 450 660]", w: 400, h: 600, marks: [[150, 560, RED, 100, 100], [400, 110, BLUE, 350, 550]] },
+  { name: "long", attrs: "/MediaBox [0 0 612 1400]", w: 612, h: 1400, marks: [[100, 1300, RED, 100, 100], [500, 100, BLUE, 500, 1300]] },
+];
+// page 1 has a stroke of the tablet: in the document's own PDF, not in base.pdf
+const BAKED = { x0: 100, x1: 250, y: 200 };
+const inkX = (sh, x) => (x - sh.w / 2) * U;
+function shapePdf(list, baked) {
+  return pdfFile(list.map((sh) => [sh.attrs, sh.marks.map(([x, y, c]) => `${c} rg ${x - 6} ${y - 6} 12 12 re f `).join("")
+    + (baked && sh === SHAPES[0] ? `0 G 1.14 w ${BAKED.x0} ${792 - BAKED.y} m ${BAKED.x1} ${792 - BAKED.y} l S` : "")]));
 }
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64");
 const now = "2026-12-01T10:00:00Z";
@@ -78,6 +102,8 @@ const tree = {
       { id: "nb-ideas", name: "Ideas", type: "notebook", lastModified: now, size: 1 },
     ] },
     { id: "pdf-ai", name: "AI in software engineering at Google", type: "pdf", lastModified: now, size: 1 },
+    { id: "pdf-ink", name: "AI pdf-ink test", type: "pdf", lastModified: now, size: 1 },    // rm-pages lets Mike write on it
+    { id: "pdf-new", name: "AI pdf-ink new", type: "pdf", lastModified: now, size: 1 },     // never opened on the tablet
     { id: "nb-top", name: "AI scratch", type: "notebook", lastModified: now, size: 1 },  // in no folder
   ],
   Trash: [],
@@ -93,6 +119,40 @@ function mockApi(page, log, ctl) {
   let hash = "a".repeat(64), editId = 0, seq = 0;
   const pages = ["p1", "p2"], removed = [], tags = { doc: ["plans"], p1: [], p2: ["todo"] };
   ctl.hash = () => hash;
+  // the writable PDF: a page's strokes and hash ("" shows as null: no ink yet), and what each edit can bring back
+  const ink = SHAPES.map((sh, i) => ({ hash: i ? null : "a".repeat(64),
+    strokes: i ? [] : [{ id: "1:10", by: "tablet", box: [inkX(sh, BAKED.x0), BAKED.y * U - 4, 150 * U, 8],
+      seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: [inkX(sh, BAKED.x0), BAKED.y * U, inkX(sh, BAKED.x1), BAKED.y * U] }] }] }));
+  const before = {}, fresh = () => crypto.randomBytes(32).toString("hex");
+  ctl.ink = ink; ctl.bases = []; ctl.asked = [];
+  function pdfInk(route, req, p, json) {
+    let m;
+    if ((m = p.match(/^\/edit\/docs\/pdf-ink\/pages\/(\d+)\/base\.pdf$/))) {
+      if (ctl.noBase) { ctl.noBase--; return json({ error: "down" }, 502); }
+      ctl.bases.push(+m[1]);
+      return route.fulfill({ status: 200, contentType: "application/pdf", body: shapePdf([SHAPES[m[1] - 1]], false) });
+    }
+    if (!(m = p.match(/^\/edit\/docs\/pdf-ink\/pages\/(\d+)(\/undo)?$/))) return null;
+    const n = +m[1], pg = ink[n - 1], sh = SHAPES[n - 1];
+    if (req.method() === "GET") return json({ doc_id: "pdf-ink", title: "AI pdf-ink test", path: "", n, page_count: SHAPES.length, page_id: "q" + n, hash: pg.hash,
+      editable: true, pages_editable: false, removed_count: 0, pdf_page: n - 1, tablet_changed_at: null, hint: "", geom: { w: sh.w * U, h: sh.h * U },
+      pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 }, strokes: pg.strokes });
+    const body = req.postDataJSON(), entry = { path: p, body, status: 200 };
+    log.push(entry);
+    if (m[2]) {  // undo: the strokes of before; the file stays, also when it was the page's first ink
+      pg.strokes = before[body.edit_id]; pg.hash = fresh();
+      return json({ hash: pg.hash, edit_id: ++editId, undone: body.edit_id });
+    }
+    if (body.base_hash !== pg.hash) { entry.status = 409; return json({ error: "the page changed" }, 409); }
+    before[++editId] = pg.strokes;
+    pg.strokes = [...pg.strokes.filter((k) => !(body.erase || []).includes(k.id)), ...(body.add || []).map((a) => {
+      const xy = a.p.filter((_, i) => i % 3 < 2), xs = xy.filter((_, i) => !(i % 2)), ys = xy.filter((_, i) => i % 2);
+      return { id: "2:" + ++seq, by: "web", box: [Math.min(...xs), Math.min(...ys) - 4, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys) + 8],
+        seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: xy }] };
+    })];
+    pg.hash = fresh();
+    return json({ hash: pg.hash, edit_id: editId, added: (body.add || []).length, erased: (body.erase || []).length, texts: (body.texts || []).length });
+  }
   return page.route("**/ui/api/**", async (route) => {
     const req = route.request();
     const u = new URL(req.url());
@@ -100,6 +160,16 @@ function mockApi(page, log, ctl) {
     const json = (o, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(o) });
     let m;
     if (p === "/documents") return json(tree);
+    if (p === "/documents/pdf-ink") return route.fulfill({ status: 200, contentType: "application/pdf", body: shapePdf(SHAPES, true) });
+    if ((m = p.match(/^\/edit\/docs\/([^/]+)$/))) {
+      ctl.asked.push(m[1]);
+      return json({ doc_id: m[1], type: "pdf", editable: m[1] === "pdf-ink", page_count: 1, hint: m[1] === "pdf-new" ? "Open this PDF on the tablet once first." : "" });
+    }
+    if ((m = p.match(/^\/edit\/docs\/pdf-ink\/pages\/(\d+)/))) {
+      if (req.method() === "GET" && !p.endsWith("base.pdf") && ctl.hold[m[1]]) await ctl.hold[m[1]];
+      const r = pdfInk(route, req, p, json);
+      if (r) return r;
+    }
     if ((m = p.match(/^\/documents\/([^/]+)$/))) return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf(pages, m[1] === "nb-long") });
     if (p.endsWith("/position")) return req.method() === "GET" ? json({ page: 0, source: "none" }) : json({});
     if (p.endsWith("/tags")) {
@@ -972,6 +1042,248 @@ async function readOnlyFlow(s, name) {
   }
 }
 
+// --- PDFs ---------------------------------------------------------------------------------------
+// a point of page shape sh (PDF points as seen) on screen
+const pdfAt = (b, sh, x, y) => [b.x + x * b.width / sh.w, b.y + y * b.width / sh.w];
+// the middle of the printed square of this colour, found by looking at the canvas; null when it is not there
+const findMark = (page, colour) => page.evaluate((colour) => {
+  const c = document.querySelector('[data-r="base"]'), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  let k = 0, sx = 0, sy = 0;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    const i = (y * c.width + x) * 4, [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+    if (colour === "red" ? r > 200 && g < 60 && b < 60 : b > 200 && r < 60 && g < 60) { k++; sx += x; sy += y; }
+  }
+  const q = c.getBoundingClientRect();
+  return k < 20 ? null : [q.left + (sx / k + 0.5) * q.width / c.width, q.top + (sy / k + 0.5) * q.height / c.height];
+}, colour);
+// the darkest pixel within 3 points of a point of the page
+const pdfDark = (page, sh, x, y) => page.evaluate(([x, y, w]) => {
+  const c = document.querySelector('[data-r="base"]'), k = c.width / w, d = Math.ceil(3 * k);
+  const px = c.getContext("2d").getImageData(Math.round(x * k) - d, Math.round(y * k) - d, 2 * d + 1, 2 * d + 1).data;
+  let v = 255;
+  for (let i = 0; i < px.length; i += 4) v = Math.min(v, 255 + (px[i + 3] / 255) * ((px[i] + px[i + 1] + px[i + 2]) / 3 - 255));
+  return v;
+}, [x, y, sh.w]);
+// 112 px to the right from a point on screen: the mouse, or the Pencil on the iPad
+async function pdfPen(s, kind, [x, y], dx = 14) {
+  const { page } = s;
+  if (kind !== "ipad") {
+    await page.mouse.move(x, y); await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(x + i * dx, y);
+    await page.mouse.up();
+    return;
+  }
+  s.cdp = s.cdp || await s.ctx.newCDPSession(page);
+  const pen = (type, x, y) => s.cdp.send("Input.dispatchMouseEvent", { type, x, y, pointerType: "pen", button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, force: 0.5 });
+  await pen("mousePressed", x, y);
+  for (let i = 1; i <= 8; i++) await pen("mouseMoved", x + i * dx, y);
+  await pen("mouseReleased", x + 8 * dx, y);
+}
+const redMark = (page) => findMark(page, "red");
+
+async function pdfFlow(s, name, kind) {
+  const { page, ctl } = s, sh = SHAPES[0];
+  // never opened on the tablet: the plain reader, and why
+  await page.goto(`${base}/documents/pdf-new?page=1`);
+  ok(await page.getByText("Open this PDF on the tablet once first.").first().waitFor({ timeout: 8000 }).then(() => true, () => false) && await page.locator(".ink-ed").count() === 0,
+    `${name}: a PDF not yet opened on the tablet says so and stays read-only`);
+
+  // 1. the PDF page at once; a stroke before the ink lands
+  ctl.hold[1] = gate();
+  await page.goto(`${base}/documents/pdf-ink?page=1`);
+  await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
+  ok(await until(s, () => redMark(page), 8000), `${name}: a writable PDF opens in the one-screen view with its page`);
+  const only = async () => await R(page, "check").isHidden() && await page.locator('.ink-ed [data-slot]').count() === 0
+    && await page.locator('[data-r="menu"] [data-act="insertAfter"]:visible, [data-r="menu"] [data-act="remove"]:visible').count() === 0;
+  ok(await only(), `${name}: no ☑ and no page adds or removes on a PDF`);
+  ok(await page.locator(".ie-tagbtn").isVisible(), `${name}: Tags is there`);
+  await R(page, "toolPen").click();
+  await page.waitForTimeout(200);
+  let b = await canvasBox(page), k = saves(s).length;
+  await pdfPen(s, kind, pdfAt(b, sh, 150, 300));
+  await page.waitForTimeout(1500);
+  ok(await pdfDark(page, sh, 155, 300) < 80 && saves(s).length === k, `${name}: PDF: a stroke before the ink lands is on the page, not sent`);
+  const baked = await pdfDark(page, sh, 180, BAKED.y), m0 = await redMark(page);
+  release(s, 1);
+  let r = await save(s, k);
+  ok(r && r.status === 200 && r.body.base_hash === "a".repeat(64) && r.body.add.length === 1, `${name}: PDF: it is saved once the ink landed`);
+  ok(await savedDot(s) && await until(s, () => ctl.bases.includes(1)), `${name}: PDF: Saved; the page without strokes was fetched`);
+  await page.waitForTimeout(700);
+  const m1 = await redMark(page);
+  ok(same(b, await canvasBox(page)) && m1 && Math.hypot(m0[0] - m1[0], m0[1] - m1[1]) < 0.6, `${name}: PDF: the page did not move when the ink landed`);
+  ok(Math.abs(baked - await pdfDark(page, sh, 180, BAKED.y)) < 30, `${name}: PDF: the tablet's stroke stays where it was, drawn once`);
+  ok(await pdfDark(page, sh, 400, 52 * 5 / U) > 250 && await pdfDark(page, sh, 400, 52 * 9 / U) > 250, `${name}: PDF: no ruled lines`);
+  await audit(s, `${name} pdf written`);
+
+  // 2. the eraser takes the tablet's stroke off, though the document's own PDF still has it; undo brings it back
+  await R(page, "toolErase").click();
+  k = saves(s).length;
+  b = await canvasBox(page);
+  { const [x, y] = pdfAt(b, sh, 200, BAKED.y - 12), y1 = pdfAt(b, sh, 200, BAKED.y + 12)[1];
+    if (kind === "ipad") {
+      const pen = (type, y) => s.cdp.send("Input.dispatchMouseEvent", { type, x, y, pointerType: "pen", button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, force: 0.5 });
+      await pen("mousePressed", y); for (let i = 1; i <= 8; i++) await pen("mouseMoved", y + (y1 - y) * i / 8); await pen("mouseReleased", y1);
+    } else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y1, { steps: 8 }); await page.mouse.up(); } }
+  r = await save(s, k);
+  ok(r && r.status === 200 && r.body.erase.join() === "1:10", `${name}: PDF: the eraser takes the tablet's stroke (${r && r.body.erase})`);
+  await savedDot(s);
+  ok(await until(s, async () => await pdfDark(page, sh, 180, BAKED.y) > 250), `${name}: PDF: and it is gone from the page`);
+  ok(!!(await redMark(page)), `${name}: PDF: the printed page is still there`);
+  const u = undos(s).length;
+  await R(page, "undo").click();
+  ok(await until(s, async () => undos(s).length === u + 1 && await pdfDark(page, sh, 180, BAKED.y) < 80), `${name}: PDF: undo brings it back`);
+
+  // 3. first ink on a clean page, undone and redone
+  await goPage(s, 2);
+  await until(s, () => redMark(page));
+  const sh2 = SHAPES[1];
+  await R(page, "toolPen").click();
+  k = saves(s).length;
+  b = await canvasBox(page);
+  await pdfPen(s, kind, pdfAt(b, sh2, 150, 300));
+  r = await save(s, k);
+  ok(r && r.status === 200 && r.path.endsWith("/pages/2") && r.body.base_hash === null && r.body.add.length === 1, `${name}: PDF: the first ink of a clean page is sent as such (base_hash ${r && r.body.base_hash})`);
+  await savedDot(s);
+  ok(await pdfDark(page, sh2, 155, 300) < 80 && await redMark(page), `${name}: PDF: ink and page together`);
+  await page.screenshot({ path: `${out}/${name}-pdf-first-ink.png` });
+  k = saves(s).length;
+  await pdfPen(s, kind, pdfAt(b, sh2, 150, 400));
+  r = await save(s, k);
+  ok(r && r.status === 200 && /^[0-9a-f]{64}$/.test(r.body.base_hash || ""), `${name}: PDF: the second stroke is saved on top of the first`);
+  await savedDot(s);
+  await R(page, "undo").click();
+  await until(s, async () => await pdfDark(page, sh2, 155, 400) > 250);
+  await R(page, "undo").click();
+  ok(await until(s, async () => await pdfDark(page, sh2, 155, 300) > 250 && await pdfDark(page, sh2, 155, 400) > 250) && ctl.ink[1].strokes.length === 0,
+    `${name}: PDF: two undos leave the page without ink`);
+  k = saves(s).length;
+  await R(page, "redo").click();
+  r = await save(s, k);
+  ok(r && r.status === 200 && !!r.body.base_hash && r.body.add.length === 1, `${name}: PDF: redo writes it again`);
+  ok(await until(s, async () => await pdfDark(page, sh2, 155, 300) < 80), `${name}: PDF: and it shows`);
+  await savedDot(s);
+
+  // 4. every page shape: a stroke started on a printed mark is saved at that mark's place on the page, and
+  // drawn there
+  for (let i = 0; i < SHAPES.length; i++) {
+    const shp = SHAPES[i];
+    await goPage(s, i + 1);
+    await until(s, () => redMark(page));
+    await inkLanded(s);
+    await page.waitForTimeout(400);
+    b = await canvasBox(page);
+    const wrap = await R(page, "wrap").boundingBox();
+    ok(Math.abs(b.width / b.height - shp.w / shp.h) < 0.01 && b.x >= wrap.x - 1 && b.x + b.width <= wrap.x + wrap.width + 1, `${name}: ${shp.name} page: right shape, whole width in view (${show(b)})`);
+    for (const [j, colour] of ["red", "blue"].entries()) {
+      const [, , , x, y] = shp.marks[j];
+      let c = await findMark(page, colour);
+      const want = pdfAt(await canvasBox(page), shp, x, y);
+      ok(c && Math.hypot(c[0] - want[0], c[1] - want[1]) < 1.5, `${name}: ${shp.name} page: the ${colour} mark is drawn where it is printed`);
+      if (!c) continue;
+      await R(page, "wrap").evaluate((w, d) => { w.scrollTop += d; }, c[1] - (wrap.y + wrap.height / 2));
+      await page.waitForTimeout(250);
+      c = await findMark(page, colour);
+      k = saves(s).length;
+      const dir = j ? -10 : 10;
+      await pdfPen(s, kind, c, dir);
+      r = await save(s, k);
+      const q = r && r.body.add[0].p, off = q ? Math.hypot(q[0] - inkX(shp, x), q[1] - y * U) : 1e9;
+      ok(r && r.status === 200 && off < 5, `${name}: ${shp.name} page: a stroke from the ${colour} mark is saved there (${off.toFixed(1)} units off, ${(off / U / 72 * 25.4).toFixed(2)} mm)`);
+      await savedDot(s);
+      await page.waitForTimeout(200);
+      const cw = (await canvasBox(page)).width;
+      const v = await pdfDark(page, shp, x + dir * 6 * shp.w / cw, y);
+      ok(v < 160, `${name}: ${shp.name} page: and drawn there (${v | 0})`);  // on a small window a thin line falls on two rows of pixels, gray on each
+    }
+    await page.screenshot({ path: `${out}/${name}-pdf-${shp.name.replace(" ", "-")}.png` });
+  }
+  // zoomed in: the same place still, and the whole page can be reached
+  for (const i of [2, 4]) {
+    const shp = SHAPES[i], [, , , x, y] = shp.marks[1];
+    await goPage(s, i + 1);
+    await inkLanded(s);
+    const w0 = (await canvasBox(page)).width;
+    await menu(page, "zoom");
+    await page.waitForTimeout(400);
+    await R(page, "wrap").evaluate((w) => { w.scrollTop = 1e6; w.scrollLeft = 1e6; });
+    await page.waitForTimeout(300);
+    b = await canvasBox(page);
+    const wr = await R(page, "wrap").boundingBox(), c = await findMark(page, "blue"), want = pdfAt(b, shp, x, y);
+    ok(b.width >= w0 && b.x + b.width <= wr.x + wr.width + 24 && c && Math.hypot(c[0] - want[0], c[1] - want[1]) < 1.5, `${name}: ${shp.name} page zoomed (${w0 | 0} -> ${b.width | 0}px): its right edge can be reached, marks in place`);
+    k = saves(s).length;
+    await pdfPen(s, kind, c, -10);
+    r = await save(s, k);
+    const q = r && r.body.add[0].p, off = q ? Math.hypot(q[0] - inkX(shp, x), q[1] - y * U) : 1e9;
+    ok(off < 5, `${name}: ${shp.name} page zoomed: a stroke from the mark is saved there (${off.toFixed(1)} units off)`);
+    await savedDot(s);
+    await R(page, "wrap").evaluate((w) => { w.scrollLeft = 0; });
+    await page.waitForTimeout(200);
+    ok((await canvasBox(page)).x >= wr.x - 1, `${name}: ${shp.name} page zoomed: its left edge can be reached`);
+    await page.screenshot({ path: `${out}/${name}-pdf-${shp.name}-zoomed.png` });
+    await menu(page, "zoom");
+    await page.waitForTimeout(300);
+  }
+  // typed text stands where it was tapped (a PDF has no lines to stand on)
+  await goPage(s, 3);
+  await inkLanded(s);
+  await R(page, "toolText").click();
+  { const [x, y] = pdfAt(await canvasBox(page), SHAPES[2], 200, 300);
+    k = saves(s).length;
+    if (kind === "ipad") await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+    await R(page, "textBox").waitFor({ timeout: 3000 });
+    await page.keyboard.type("on the page");
+    await page.keyboard.press("Enter");
+    r = await save(s, k);
+    const t = r && r.body.texts[0];
+    ok(t && t.s === "on the page" && Math.abs(t.y - 300 * U) < 6 && Math.abs(t.x - inkX(SHAPES[2], 200)) < 6, `${name}: PDF: typed text is sent for the tapped place (${t && JSON.stringify(t)})`);
+    await savedDot(s); }
+  await R(page, "toolPen").click();
+  // the page without strokes fails to load once: the page stays, and the next save fetches it again
+  await page.reload();
+  await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
+  await inkLanded(s);
+  ctl.noBase = 1;
+  await goPage(s, 1);
+  await page.waitForTimeout(500);
+  ok(!!(await redMark(page)) && ctl.noBase === 0, `${name}: PDF: the page shows also when its stroke-free copy does not come`);
+  forgive(s, /base\.pdf|Failed to load resource/, 2);
+  await R(page, "toolPen").click();
+  k = saves(s).length;
+  const n1 = ctl.bases.length;
+  await pdfPen(s, kind, pdfAt(await canvasBox(page), sh, 150, 500));
+  await save(s, k);
+  await savedDot(s);
+  ok(await until(s, () => ctl.bases.length > n1), `${name}: PDF: and is asked for again with the next save`);
+  // a pen dragged over the page's edge writes along it, never outside
+  await goPage(s, 5);
+  await inkLanded(s);
+  await R(page, "wrap").evaluate((w) => { w.scrollTop = 0; });
+  await page.waitForTimeout(200);
+  k = saves(s).length;
+  b = await canvasBox(page);
+  await pdfPen(s, kind, pdfAt(b, SHAPES[4], 30, 250), -14);
+  r = await save(s, k);
+  const half = SHAPES[4].w * U / 2;
+  ok(r && r.status === 200 && r.body.add[0].p.every((v, i) => i % 3 || v >= -half - 0.01), `${name}: PDF: nothing is written outside the page`);
+  await savedDot(s);
+  // a reload: straight into the one-screen view with the saved ink
+  await page.reload();
+  await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
+  await inkLanded(s);
+  ok(await until(s, async () => await pdfDark(page, SHAPES[4], 15, 250) < 80) && await redMark(page), `${name}: PDF: the saved ink is there after a reload`);
+  ok(s.log.every((x) => !/\/(insert|remove|restore)$/.test(x.path)), `${name}: PDF: no page was added or removed`);
+}
+// the phone reads that PDF in its clean reader; nothing offers to write
+async function pdfPhone(s, name) {
+  const { page } = s;
+  await page.goto(`${base}/documents/pdf-ink?page=1&edit=1`);
+  await page.locator(".react-pdf__Page canvas").first().waitFor({ timeout: 15000 });
+  await showBars(page);
+  ok(await page.locator(".ink-ed").count() === 0 && await page.getByLabel("Write on this page").count() === 0 && s.ctl.asked.length === 0,
+    `${name}: a PDF Mike may write on elsewhere keeps the phone's clean reader`);
+  await page.screenshot({ path: `${out}/${name}-pdf-reader.png` });
+}
+
 // the home-screen app: what Safari reads when it is added
 async function installFlow(s) {
   const get = async (p) => { const r = await fetch(base + p); return { r, type: r.headers.get("content-type") || "", buf: Buffer.from(await r.arrayBuffer()) }; };
@@ -1029,6 +1341,8 @@ async function run(name, ctxOpts, phone) {
     if (live) { await liveRun(s, name, phone); return s.errors; }
     if (name === "mac") await installFlow(s);
     await readOnlyFlow(s, name);
+    if (phone) await pdfPhone(s, name);
+    else { await pdfFlow(s, name, kind); if (process.env.PDF === "1") return s.errors; }  // PDF=1: only the PDF part
     s.log.length = 0;
     if (phone) {
       await page.goto(`${base}/documents/nb-inbox?page=1`);

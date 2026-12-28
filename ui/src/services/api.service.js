@@ -109,6 +109,15 @@ class ApiServices {
     });
   }
 
+  // may this document be written on in the viewer (rm-pages decides): {editable, hint}
+  editAccess(id) {
+    return fetch(`${constants.ROOT_URL}/edit/docs/${id}`, {
+      method: "GET",
+      headers: this.header(),
+      cache: "no-store",
+    }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+  }
+
   listDocument() {
     return fetch(`${constants.ROOT_URL}/documents`, {
       method: "GET",

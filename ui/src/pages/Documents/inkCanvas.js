@@ -9,7 +9,12 @@
 // Pages (mockup 2026-12-22): add a blank page after/before one, remove one (the tablet's own
 // "deleted" mark, ink kept: a 10 s Undo toast, then the Removed pages panel restores it).
 //
-// Page coordinates: x -702..702, y 0..1872 (the tablet's screen units). The strokes come from
+// PDFs rm-pages lets Mike write on (opts.pdfDoc) open here too: the PDF page stays under the live ink. The
+// document's own PDF already holds the ink it was rendered with, so a written page gets its background
+// without strokes (pages/{n}/base.pdf). No ruled lines, no page adds or removes, no ☑.
+//
+// Page coordinates: x -702..702, y 0..1872 (the tablet's screen units); on a PDF 227/72 units per point, x
+// from the middle of the page as shown, y from its top. The strokes come from
 // GET {api}/edit/docs/{doc}/pages/{n} drawn as rmc draws them; rm-pages turns the edits into ink.
 import { Saver, afterSave } from "./inkEdit";
 import { swipeStep } from "./scrub";
@@ -27,7 +32,7 @@ const IC = {
   redo: icon('<path d="M15.5 5L20 9.5 15.5 14"/><path d="M20 9.5H10a5 5 0 0 0 0 10h3.5"/>'),
 };
 
-const PW = 1404, PH = 1872, OX = 702, PAGE = { x: -OX, y: 0, w: PW, h: PH }, AIR = 18.8, RULE = 52, ERASE_R = 12, BOX = 30;
+const PW = 1404, PH = 1872, OX = 702, PAGE = { x: -OX, y: 0, w: PW, h: PH }, AIR = 18.8, RULE = 52, ERASE_R = 12, BOX = 30, PDF_UNITS = 227 / 72;
 const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebooks / Work.";
 // rm-pages edits a page's ink file; a page never written on has none yet
 const EMPTY_PAGE = "This page is still empty on the tablet and can't be written on here yet. Add a page with ⋯ and write there.";
@@ -98,13 +103,15 @@ const HTML = `
 // opts: docId, page, api (base URL of the edit routes, "/ui/api"), thumb(k, w) (a page image for the
 // filmstrip), unified (the one-screen reader: ‹ goes back to the folder, ⋯ always there; else the
 // phone's full-screen editor with Done), pen (open with a pen picked, ?edit=1), title, path,
+// pdfDoc (the document is a PDF: see above), loadBase(n, hash) (a promise of the pdf.js document of page n
+// without its strokes),
 // pdf (a promise of the document's pdf.js PDFDocumentProxy: the page image shown at once),
 // onTool(reading) (the tool changed between reading and writing),
 // reloadPdf() (a fresh one after pages moved), onPage(n), onClose(changed), onBack(), onInfo({pages}),
 // onSaved(), onDownload("pdf" | "rmdoc").
 export function mountInkEditor(root, opts) {
   const { docId, api, thumb, onPage, onClose } = opts;
-  const unified = !!opts.unified;
+  const unified = !!opts.unified, isPdf = !!opts.pdfDoc;
   let n = Math.max(1, opts.page || 1);
   root.classList.add("ink-ed");
   root.classList.toggle("unified", unified);
@@ -149,11 +156,15 @@ export function mountInkEditor(root, opts) {
   let lastError = "";
   let pagesRev = 0;             // bumped by every page add/remove/restore: thumbnails moved
   let pageBusy = false;
-  let pagesOk = unified;        // pages can be added/removed: what the last page view said (the reader mounts this only on writable notebooks)
+  let pagesOk = unified && !isPdf;        // pages can be added/removed: what the last page view said (the reader mounts this only on writable notebooks)
   let sel = new Set(), anchor = 0; // thumbnails picked with shift-/⌘-click (Mac filmstrip)
   // the page before its ink lands: the PDF page image, or (a page saved in this visit) its last strokes
   let pdfP = opts.pdf || null, pageCount = 0, bgImg = null, bgTok = 0, ghost = null;
   const seen = new Map();       // n -> the view after the last save here (the PDF is older than that)
+  // PDFs: n -> {hash, doc}: the page without its strokes, as of hash (doc null: the document's own PDF is
+  // clean, the page has no ink); bgClean: the image on screen came from there
+  const bases = new Map();
+  let bgClean = false, sized = !isPdf;  // sized: the page's size is known, so a point on screen is a point on the page
   const pdfIds = new Map();     // n -> ids of the strokes the page image shows (a page with typed text keeps its image)
   let inkTimer = 0, loadingN = 0, penInfo = null;
   let failedLoad = false;       // the page's ink did not load (Retry); new strokes still wait
@@ -265,9 +276,10 @@ export function mountInkEditor(root, opts) {
     const avail = Math.max(200, wrap.clientWidth - pad);
     // mac: the page at reading size (≤ 760 px wide, the whole page in view), zoomed = as wide as the
     // window allows; iPad/phone: the width of the screen, zoomed by pinch (the wrap scrolls)
-    const long = box.w / PW;  // wider than the tablet's page: the whole width in view
-    const fit = Math.min(avail / long, 760, Math.max(420, (wrap.clientHeight - 36) * PW / PH));
-    const w = Math.round(mode === "mac" ? (zoom > 1 ? avail : fit * long) : mode === "ipad" ? Math.max(200, wrap.clientWidth - 16) * zoom : avail * zoom);
+    const long = isPdf ? 1 : box.w / PW;  // wider than the tablet's page: the whole width in view
+    const r = box.w / box.h;  // PDF: a landscape page may take the width a portrait one leaves free
+    const fit = isPdf ? Math.min(avail, 760 * Math.max(1, r), Math.max(420, (wrap.clientHeight - 36) * r)) : Math.min(avail / long, 760, Math.max(420, (wrap.clientHeight - 36) * PW / PH));
+    const w = Math.round(mode === "mac" ? (zoom > 1 ? (isPdf ? Math.max(avail, fit * 1.6) : avail) : fit * long) : mode === "ipad" ? Math.max(200, wrap.clientWidth - 16) * zoom : avail * zoom);
     scale = w / box.w;
     // iOS draws nothing on a canvas over 16.7 million pixels (a zoomed iPad page): stay under it
     dpr = Math.min(window.devicePixelRatio || 1, 3, Math.sqrt(16e6 / (w * box.h * scale)));
@@ -295,6 +307,8 @@ export function mountInkEditor(root, opts) {
   }
   // the page's extent from its strokes, the way rm-pages grows the PDF page (render.extend_box)
   function extent(v) {
+    if (v.geom) return { x: -v.geom.w / 2, y: 0, w: v.geom.w, h: v.geom.h };
+    if (isPdf && v.pdf_page !== null && pdfBox) return pdfBox;
     let x0 = -OX, y0 = 0, x1 = OX, y1 = PH;
     for (const s of v.strokes) {
       if (s.tmp) continue;
@@ -319,6 +333,8 @@ export function mountInkEditor(root, opts) {
     const r = live.getBoundingClientRect();
     return [(ev.clientX - r.left) / scale + box.x, (ev.clientY - r.top) / scale + box.y];
   }
+  // a PDF page has no margin around it: a pen dragged past its edge writes along the edge
+  const onSheet = ([x, y]) => (isPdf ? [Math.max(box.x, Math.min(box.x + box.w, x)), Math.max(0, Math.min(box.h, y))] : [x, y]);
   function setT(ctx) { ctx.setTransform(scale * dpr, 0, 0, scale * dpr, -box.x * scale * dpr, -box.y * scale * dpr); }
 
   // --- drawing ------------------------------------------------------------------------------
@@ -352,7 +368,7 @@ export function mountInkEditor(root, opts) {
   }
   function penSeg(pts, st) { return { ...looks(st), p: pts }; }
   const xy = (p) => { const o = []; for (let i = 0; i < p.length; i += 3) o.push(p[i], p[i + 1]); return o; };
-  const baselineFor = (y) => Math.ceil((y - RULE / 2) / RULE - 1e-6) * RULE;  // rm-pages edit.rebuild's rule
+  const baselineFor = (y) => isPdf ? y : Math.ceil((y - RULE / 2) / RULE - 1e-6) * RULE;  // rm-pages edit.rebuild's rule
   function rules() {  // the notebooks' "Lines small" rules, faint
     bctx.globalAlpha = 1; bctx.strokeStyle = "#e4e4e4"; bctx.lineWidth = 1 / scale;
     for (let y = Math.ceil((box.y + 1) / RULE) * RULE; y < box.y + box.h; y += RULE) { bctx.beginPath(); bctx.moveTo(box.x, y); bctx.lineTo(box.x + box.w, y); bctx.stroke(); }
@@ -365,14 +381,16 @@ export function mountInkEditor(root, opts) {
     const over = view && view.typed && bgImg && !erased.size && view.strokes.length >= bgIds.size
       && [...bgIds].every((id) => view.strokes.some((s) => s.id === id));
     const v = view || ghost;
-    if ((!v || over) && bgImg) {  // the PDF page until the strokes land, at the same place and size
+    // on a PDF the image always stays; strokes it already holds are not drawn twice
+    const held = isPdf ? (bgImg && !bgClean ? bgIds : new Set()) : over ? bgIds : null;
+    if ((!v || over || isPdf) && bgImg) {  // the PDF page until the strokes land, at the same place and size
       bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.globalAlpha = 1;
       bctx.drawImage(bgImg, 0, 0, base.width, base.height); setT(bctx);
     }
-    if (!v || v.pdf_page === null) rules();
+    if (!isPdf && (!v || v.pdf_page === null)) rules();
     if (v) {
       for (const s of v.strokes) {
-        if (over && bgIds.has(s.id)) continue;
+        if (held && held.has(s.id) && !erased.has(s.id)) continue;
         if (!erased.has(s.id)) { for (const g of s.seg) drawSeg(bctx, g); continue; }
         // erased, not saved yet: faint, in a dashed red outline
         for (const g of s.seg) drawSeg(bctx, { ...g, o: 0.18 });
@@ -389,34 +407,60 @@ export function mountInkEditor(root, opts) {
     if (cur && cur.p.length && isDraw(tool)) drawSeg(lctx, penSeg(xy(cur.p), cur.st));
   }
   // the page image from the PDF (pdf.js), drawn once at the canvas's size; a newer call wins
-  const needsImage = () => { const v = view || ghost; return !v || !!v.typed; };
+  const needsImage = () => { const v = view || ghost; return isPdf || !v || !!v.typed; };
   async function drawBg(k) {
     if (!pdfP) return;
     const tok = ++bgTok;
     try {
+      const b = bases.get(k);
+      if (b && b.doc) {
+        const doc = await b.doc.catch(() => null);
+        if (tok !== bgTok || closed) return;
+        if (doc) { await drawPage(doc, 1, k, tok, true); return; }
+        bases.delete(k);  // not to be had: asked again on the next visit; until then the document's own PDF
+      }
       const doc = await pdfP;
       if (tok !== bgTok || closed) return;
       if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount); return; } }
       if (k !== n || !needsImage()) return;
-      const pg = await doc.getPage(k);
-      if (tok !== bgTok || k !== n || !needsImage() || closed) return;
-      const at1 = pg.getViewport({ scale: 1 });
-      // one PDF point = one page unit; a longer page grew downwards (its ink says so if not)
-      if (at1.width >= PW - 1) {
-        pdfBox = { x: at1.width > PW + 2 ? -at1.width / 2 : -OX, y: 0, w: at1.width, h: at1.height };
-        if (setBox(pdfBox)) { drawBg(k); return; }  // again, at the new size
-      }
-      const W = base.width, H = base.height;
-      const vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: W / vp0.width });
-      const c = document.createElement("canvas"); c.width = W; c.height = H;
-      const cx = c.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
-      await pg.render({ canvasContext: cx, viewport: vp }).promise;
-      if (tok !== bgTok || k !== n || !needsImage() || closed) return;
-      bgImg = c; redraw();
+      await drawPage(doc, k, k, tok, !!b && !b.doc);
+      if (tok !== bgTok || closed) return;
       // the neighbours' data ahead of time (range requests), so paging stays instant
       for (const m of [k + 1, k - 1]) if (m >= 1 && m <= doc.numPages) doc.getPage(m).catch(() => {});
     } catch (e) { /* no image: the ruled page until the strokes land */ }
   }
+  // page `at` of doc on screen, as page k
+  async function drawPage(doc, at, k, tok, clean) {
+    const pg = await doc.getPage(at);
+    if (tok !== bgTok || k !== n || !needsImage() || closed) return;
+    const at1 = pg.getViewport({ scale: 1 });
+    // one PDF point = one page unit; a longer page grew downwards (its ink says so if not)
+    if (isPdf) {
+      sized = true;
+      pdfBox = { x: -at1.width * PDF_UNITS / 2, y: 0, w: at1.width * PDF_UNITS, h: at1.height * PDF_UNITS };
+      if (!(view && view.geom) && setBox(pdfBox)) { drawBg(k); return; }
+    } else if (at1.width >= PW - 1) {
+      pdfBox = { x: at1.width > PW + 2 ? -at1.width / 2 : -OX, y: 0, w: at1.width, h: at1.height };
+      if (setBox(pdfBox)) { drawBg(k); return; }  // again, at the new size
+    }
+    const W = base.width, H = base.height;
+    const vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: W / vp0.width });
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const cx = c.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
+    await pg.render({ canvasContext: cx, viewport: vp }).promise;
+    if (tok !== bgTok || k !== n || !needsImage() || closed) return;
+    bgImg = c; bgClean = clean; redraw();
+  }
+  // a written PDF page landed: its background without strokes, asked for once per state of the page (our own
+  // saves and undos leave it as it is: rebase)
+  function wantBase() {
+    if (!isPdf || !view.geom || !opts.loadBase) return;
+    const b = bases.get(n);
+    if (b && b.hash === view.hash) return;
+    bases.set(n, { hash: view.hash, doc: view.hash ? opts.loadBase(n, view.hash) : null });
+    drawBg(n);
+  }
+  const rebase = (k, from, to) => { const b = bases.get(k); if (b && to && b.hash === from) b.hash = to; };
 
   // --- input: Pencil / finger / mouse -------------------------------------------------------
   const touches = new Map();  // pointerId -> [clientX, clientY] of fingers in a gesture
@@ -444,6 +488,7 @@ export function mountInkEditor(root, opts) {
     } else if (ev.pointerType === "mouse" && ev.button !== 0) return;
     if (tool === "read") return;  // a mouse reading: nothing to draw
     ev.preventDefault();
+    if (!sized) { setStatus("The page is still loading."); return; }
     if (!view) {
       // the strokes are not here yet: the pen and T write now (kept, saved once they land);
       // the eraser and ☑ need the strokes
@@ -452,7 +497,7 @@ export function mountInkEditor(root, opts) {
     if (undoing) return;
     try { live.setPointerCapture(ev.pointerId); } catch (e) { /* a pointer the browser no longer tracks */ }
     saver.cancel();  // no save while the pen is down
-    const [x, y] = toPage(ev);
+    const [x, y] = onSheet(toPage(ev));
     if (tool === "text") { openText(x, y); return; }
     cur = { id: ev.pointerId, p: [], erasedNow: [], touch: ev.pointerType === "touch", x0: x, y0: y, at: [ev.clientX, ev.clientY],
             at0: [ev.clientX, ev.clientY], t0: Date.now(), st: curStyle() };
@@ -474,7 +519,7 @@ export function mountInkEditor(root, opts) {
     for (const e of (evs.length ? evs : [ev])) addPoint(e);
   });
   function addPoint(e) {
-    const [x, y] = toPage(e);
+    const [x, y] = onSheet(toPage(e));
     if (tool === "erase") { eraseAt(x, y); return; }
     const pr = e.pointerType === "pen" ? (e.pressure || 0.5) : 0.6;
     const p = cur.p, k = p.length;
@@ -495,7 +540,7 @@ export function mountInkEditor(root, opts) {
         if (tap && !tap.moved && quick) {
           if (tap.max === 2) undo(); else if (tap.max === 3) redo();
           else if (mode === "ipad" && (tool === "read" || root.classList.contains("bare"))) toggleBars();  // a tap shows/hides the bars
-          else if (mode === "ipad" && tool === "text" && (!view || view.editable)) openText(...toPage(ev));
+          else if (mode === "ipad" && tool === "text" && (!view || view.editable)) openText(...onSheet(toPage(ev)));
           else if (mode === "ipad" && tool === "check") fingerMark(from, end);
         } else if (tap && tap.moved && tap.max === 1 && mode === "ipad" && tool === "check" && from && end && swipeStep(end[0] - from[0], end[1] - from[1], 1)) {
           fingerMark(from, end);  // sideways with ☑ picked: strike the task, not a page turn
@@ -570,7 +615,7 @@ export function mountInkEditor(root, opts) {
     return false;
   }
   function eraseAt(x, y) {
-    const r = ERASE_R / zoom * (mode === "phone" ? 1.5 : 1);
+    const r = ERASE_R / zoom * (mode === "phone" ? 1.5 : 1) * (isPdf ? box.w / PW : 1);  // the same size on screen
     let hit = false;
     for (const s of view.strokes) {
       if (s.tmp || erased.has(s.id)) continue;  // just saved, its id is on the way
@@ -645,6 +690,7 @@ export function mountInkEditor(root, opts) {
         body: JSON.stringify({ edit_id: h.editId }) });
       const j = await r.json().catch(() => ({}));
       undoStack.pop();
+      if (r.ok) rebase(n, view && view.hash, j.hash);
       if (r.ok) { changed = true; if (h.sent) redoStack.push({ kind: "resave", sent: h.sent }); await load(); if (view) seen.set(n, view); state = "saved"; setStatus("Undone."); }
       else if (r.status === 409) { await load(); setStatus("Can't undo that: the page changed on the tablet since."); }
       else setStatus("Undo failed: " + (j.error || "HTTP " + r.status));
@@ -754,6 +800,7 @@ export function mountInkEditor(root, opts) {
   $("toolErase").onclick = () => setTool("erase");
   $("toolText").onclick = () => setTool("text");
   $("check").onclick = () => setTool("check");
+  $("check").hidden = isPdf;  // task marks belong to the notebooks
   $("undo").onclick = undo;
   $("redo").onclick = redo;
   // ‹: back to the folder (the one-screen reader); Done: close the phone's editor
@@ -805,7 +852,7 @@ export function mountInkEditor(root, opts) {
     const lost = !view.editable && added.length + texts.length ? " What you just wrote here can't be saved." : "";
     if (!view.editable && view.pages_editable) return tool === "read" && !lost ? "" : EMPTY_PAGE + lost;
     if (tool === "read" && !lost) return "";
-    if (!view.editable) return READ_ONLY + lost;
+    if (!view.editable) return (view.hint || READ_ONLY) + lost;
     const age = view.tablet_changed_at ? (Date.now() - Date.parse(view.tablet_changed_at)) / 60000 : null;
     return age !== null && age < 10 ? "Written on the tablet " + Math.max(1, Math.round(age)) + " min ago. Let it sync first." : "";
   }
@@ -848,13 +895,15 @@ export function mountInkEditor(root, opts) {
   // show page m at once (the PDF image, or its last strokes saved here), its ink after INK_DELAY_MS
   // (at once while writing, or with now); returns the ink load when now
   function enterPage(m, now) {
-    n = m; view = null; bgImg = null; pdfBox = null; ghost = seen.get(m) || null;
+    n = m; view = null; bgImg = null; pdfBox = null; bgClean = false; ghost = seen.get(m) || null;
     added = []; erased = new Set(); texts = []; undoStack = []; redoStack = []; state = "idle";
     failedLoad = false; banner(""); cur = null;
     putBack();
     clearTimeout(inkTimer); inkTimer = 0; loadingN = 0;
     heads();
-    if (!setBox(ghost ? extent(ghost) : PAGE)) redraw();
+    // a PDF page not seen yet: the last page's size until its own is known
+    sized = !isPdf || !!(ghost && ghost.geom);
+    if (!setBox(ghost ? extent(ghost) : isPdf ? box : PAGE)) redraw();
     strip(); refreshButtons(); idleStatus();
     if (needsImage()) drawBg(m);
     if (now) return load();
@@ -948,7 +997,8 @@ export function mountInkEditor(root, opts) {
     if (!r.ok) { loadFailed(j.error || ("HTTP " + r.status)); return false; }
     if (!pdfIds.has(n)) pdfIds.set(n, new Set(j.strokes.map((s) => s.id)));
     view = j; penInfo = j; ghost = null;
-    if (!j.typed) bgImg = null;
+    if (!j.typed && !isPdf) bgImg = null;
+    if (j.geom) sized = true;
     pagesOk = !!(j.editable && j.pages_editable);
     keep();  // the kept copy goes: from here they save by themselves
     const ids = new Set(view.strokes.map((s) => s.id)); erased = new Set([...erased].filter((id) => ids.has(id)));
@@ -960,6 +1010,7 @@ export function mountInkEditor(root, opts) {
     $("synced").textContent = age === null ? "" : "last written on the tablet " + ago(age);
     banner(note());
     if (!setBox(extent(view))) redraw();
+    wantBase();
     strip(); refreshButtons(); idleStatus();
     // strokes written while the ink loaded: save them now
     if (changes() && view.editable && state !== "saving") touched();
@@ -988,6 +1039,7 @@ export function mountInkEditor(root, opts) {
     }
     if (r.ok) {
       changed = true;
+      rebase(n, view.hash, j.hash);
       undoStack = afterSave(undoStack, sent.depth, j.edit_id);
       const top = undoStack.find((h) => h.kind === "saved" && h.editId === j.edit_id);
       if (top) top.sent = sent;  // what redo sends again after this save is undone
@@ -1012,7 +1064,7 @@ export function mountInkEditor(root, opts) {
     }
     state = "error"; lastError = j.error || "HTTP " + r.status;
     if (r.status === 403 || r.status === 409) {  // a retry won't help: say so and keep the changes on screen
-      banner(r.status === 403 ? READ_ONLY : "The page keeps changing on the tablet; your last strokes are not saved.");
+      banner(r.status === 403 ? (isPdf && j.error) || READ_ONLY : "The page keeps changing on the tablet; your last strokes are not saved.");
     }
     refreshButtons(); idleStatus();
     return false;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canEdit, folderPath, withEditParam, editParam, afterSave, Saver } from "./inkEdit.js";
+import { canEdit, folderPath, withEditParam, editParam, afterSave, Saver, readPdfAccess, writePdfAccess } from "./inkEdit.js";
 
 const node = (name, type, ...folders) => {
   let parent = { id: "__REACT_ARBORIST_INTERNAL_ROOT__", data: { name: "" }, parent: null };
@@ -87,4 +87,19 @@ test("a change during a save is saved right after it; a failure retries", async 
   assert.equal(saves, 3);
   await timers.advance(4000);
   assert.equal(saves, 4);
+});
+
+test("the last yes for a PDF is remembered per document, a no is not", () => {
+  const m = new Map();
+  const st = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+  assert.equal(readPdfAccess("a", st), false);
+  writePdfAccess("a", true, st);
+  assert.equal(readPdfAccess("a", st), true);
+  assert.equal(readPdfAccess("b", st), false);
+  writePdfAccess("a", false, st);
+  assert.equal(readPdfAccess("a", st), false);
+  assert.equal(m.size, 0);
+  const broken = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); }, removeItem() { throw new Error("blocked"); } };
+  writePdfAccess("a", true, broken);
+  assert.equal(readPdfAccess("a", broken), false);
 });
