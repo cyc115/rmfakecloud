@@ -12,6 +12,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Mike had "AI rm-edit test" moved to Trash on 2026-12-28. Before the next run, make a new scratch notebook
+// (one page, one pen stroke) and put its id here.
 const SCRATCH = "cedf9f43-6882-4c8b-a060-92d6f835b19d";  // not an option on purpose
 const MAY_WRITE = new RegExp(`^/ui/api/edit/docs/${SCRATCH}/pages/\\d+(/undo)?$`);
 const n = process.env.PAGE || "1";
