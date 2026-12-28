@@ -18,7 +18,7 @@ const jwt = `${unsigned}.${crypto.createHmac("sha256", key).update(unsigned).dig
 
 for (const [name, opts] of [["phone", { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true }], ["mac", { viewport: { width: 1280, height: 800 } }]]) {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ colorScheme: "dark", ...opts });
+  const ctx = await browser.newContext({ colorScheme: "dark", serviceWorkers: "block", ...opts });
   await ctx.addCookies([{ name: ".Authrmfakecloud", value: jwt, domain: new URL(base).hostname, path: "/", httpOnly: true }]);
   await ctx.addInitScript(([c, t]) => { localStorage.setItem("currentUser", c); localStorage.setItem("authToken", t); }, [JSON.stringify(claims), jwt]);
   const page = await ctx.newPage(), errors = [], writes = [];

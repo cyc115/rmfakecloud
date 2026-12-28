@@ -20,9 +20,31 @@ var rootFiles = []struct{ path, contentType string }{
 	{"/icon-maskable-512.png", ""},
 }
 
+// indexCacheControl how a browser keeps index.html: asked again on every open. Firefox shows its copy and
+// asks behind it instead; there it does what sw.js does elsewhere, because Firefox on a phone takes long
+// to start a service worker (homelab docs/decisions/2026-12-25-timeline-slow-link.md).
+func indexCacheControl(userAgent string) string {
+	if strings.Contains(userAgent, "Firefox/") {
+		return "private, max-age=0, stale-while-revalidate=2592000"
+	}
+	return "no-cache"
+}
+
 // RegisterRoutes the apps routes
 func (app *ReactAppWrapper) RegisterRoutes(router *gin.Engine) {
-	router.StaticFS(app.prefix, app)
+	// the build names each file by its content: a browser that has one never asks again
+	assets := router.Group(app.prefix, func(c *gin.Context) {
+		if f, err := app.Open(strings.TrimPrefix(c.Request.URL.Path, app.prefix)); err == nil {
+			f.Close()
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
+	})
+	assets.StaticFS("/", app)
+	router.GET("/sw.js", func(c *gin.Context) {
+		c.Header("Content-Type", "text/javascript")
+		c.Header("Cache-Control", "no-cache")
+		c.FileFromFS("/sw.js", app.fs)
+	})
 
 	for _, f := range rootFiles {
 		router.GET(f.path, func(c *gin.Context) {
@@ -45,12 +67,16 @@ func (app *ReactAppWrapper) RegisterRoutes(router *gin.Engine) {
 		log.Info(uri)
 		if strings.HasPrefix(uri, "/api") ||
 			strings.HasPrefix(uri, "/ui/api") ||
+			// a file of an older build: index.html in its place would be kept as that file
+			strings.HasPrefix(uri, app.prefix+"/") ||
 			c.Request.Method != http.MethodGet {
 
 			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
 
+		c.Header("Cache-Control", indexCacheControl(c.Request.UserAgent()))
+		c.Header("Vary", "User-Agent")
 		c.FileFromFS(indexReplacement, app)
 	})
 

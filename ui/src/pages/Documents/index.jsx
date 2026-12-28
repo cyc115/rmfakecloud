@@ -16,6 +16,8 @@ import InputGroup from 'react-bootstrap/InputGroup';
 import { toast } from "react-toastify";
 import { useAuthState } from "../../common/useAuthContext";
 import useIsMobile from "../../hooks/useIsMobile";
+import { cacheGet, cachePut } from "../../common/pageCache";
+import { CHANGED, listKept } from "./outbox";
 
 import styles from "./Documents.module.scss";
 
@@ -131,14 +133,33 @@ export default function DocumentList() {
     }
   }, [treeVisible, treeHeight]);
 
-  const loadDocs = async () => {
-    const { Trash, Entries } = (await apiservice.listDocument()) ?? {}
+  // The list as this browser last had it shows at once; the server's answer replaces it.
+  const fresh = useRef(false);      // the server has answered
+  const shownTree = useRef("");     // what is on screen, as JSON: the same answer again changes nothing
+  const showTreeOf = (tree) => {
+    const json = JSON.stringify(tree ?? {});
+    if (json === shownTree.current) return false;
+    shownTree.current = json;
     setEntries([
-      { id: "root", name: "My Files", isFolder: true, icon: "device", children: Entries ?? [] },
-      { id: "trash", name: "Trash", isFolder: true, icon: "trash", children: Trash ?? [] },
+      { id: "root", name: "My Files", isFolder: true, icon: "device", children: tree?.Entries ?? [] },
+      { id: "trash", name: "Trash", isFolder: true, icon: "trash", children: tree?.Trash ?? [] },
     ]);
+    return true;
   };
-  const onUpdate = () => loadDocs().catch(e => toast.error(`Could not load the files: ${e.message || e}`));
+  const [offline, setOffline] = useState(false);
+  const loadDocs = async () => {
+    const tree = await apiservice.listDocument();
+    const first = !fresh.current;
+    fresh.current = true;
+    setOffline(false);
+    if (showTreeOf(tree)) cachePut("tree", tree);
+    else if (first) setEntries((e) => [...e]);  // a document missing from the saved list is now known to be missing
+  };
+  const onUpdate = () => loadDocs().catch(async (e) => {
+    // no connection: the saved list shows, the bar says so
+    if (e instanceof TypeError && (shownTree.current || await cacheGet("tree"))) setOffline(true);
+    else toast.error(`Could not load the files: ${e.message || e}`);
+  });
 
   // an item with its parent, for the drop checks; the tree has nodes of open folders only
   const findNode = (id) => {
@@ -189,7 +210,11 @@ export default function DocumentList() {
     },
   };
 
-  const loadFilters = () => apiservice.getFilters().then(setSaved).catch((e) => toast.error(`Could not load the saved filters: ${e.message || e}`));
+  // no connection: the ones this browser last had
+  const loadFilters = () => apiservice.getFilters().then((l) => { setSaved(l); cachePut("filters", l); }).catch(async (e) => {
+    const kept = e instanceof TypeError ? await cacheGet("filters") : null;
+    if (kept) setSaved(kept); else toast.error(`Could not load the saved filters: ${e.message || e}`);
+  });
   useEffect(() => { loadFilters(); }, []);
   const filters = {
     saved,
@@ -248,7 +273,31 @@ export default function DocumentList() {
     };
   }, []);
 
-  useEffect(() => { onUpdate(); }, []);
+  useEffect(() => {
+    cacheGet("tree").then((tree) => { if (tree && !fresh.current) showTreeOf(tree); });
+    onUpdate();
+  }, []);
+  useEffect(() => {
+    if (!offline) return undefined;
+    const again = () => { onUpdate(); loadFilters(); };
+    const t = setInterval(again, 20000);
+    window.addEventListener("online", again);
+    return () => { clearInterval(t); window.removeEventListener("online", again); };
+  }, [offline]);
+
+  // pages with ink the server does not have yet (outbox.js); a save on its way is no news
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    let t;
+    const look = () => {
+      clearTimeout(t);
+      const n = listKept().filter(({ entry }) => !entry.error).length;
+      if (!n) setWaiting(0); else t = setTimeout(() => setWaiting(listKept().filter(({ entry }) => !entry.error).length), 4000);
+    };
+    look();
+    window.addEventListener(CHANGED, look);
+    return () => { clearTimeout(t); window.removeEventListener(CHANGED, look); };
+  }, []);
 
   // Handle URL navigation: restore selection from URL parameter
   useEffect(() => {
@@ -260,6 +309,7 @@ export default function DocumentList() {
     const pseudoNode = findPseudoNode(entries, itemId);
 
     if (!pseudoNode) {
+      if (!fresh.current) return; // the saved list may be older than the document
       // Item doesn't exist in our data
       toast.warning(`Item not found, returning to root`);
       history.push('/documents');
@@ -327,6 +377,12 @@ export default function DocumentList() {
             </div>
           </Col>
         </Row>
+        {(offline || waiting > 0) && !undo && (
+          <div className="undo-bar" role="status" data-testid="offline-bar">
+            <span>{[offline && "No connection home: showing the saved copy.",
+              waiting > 0 && `Ink on ${waiting} page${waiting > 1 ? "s" : ""} waits to be sent.`].filter(Boolean).join(" ")}</span>
+          </div>
+        )}
         {undo && (
           <div className="undo-bar" role="status" data-testid="undo-bar">
             <span>{undo.text}</span>

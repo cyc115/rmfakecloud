@@ -5,6 +5,7 @@ import { FaChevronLeft, FaChevronRight, FaEllipsis, FaPen } from "react-icons/fa
 import TagRow from "./TagRow";
 import PageScrubber from "./PageScrubber";
 import Filmstrip from "./Filmstrip";
+import PagePeek from "./PagePeek";
 import { swipeStep, TAP_SLOP_PX } from "./scrub";
 
 // reMarkable pages are 1404 x 1872
@@ -17,11 +18,14 @@ const roundBtn = { width: 44, height: 44, border: 0, borderRadius: 22, backgroun
 // bars hide by themselves this long after the last touch on them
 export const HIDE_MS = 4000;
 
+const NOT_KEPT = "No connection home, and this page is not kept on this device yet.";
+
 // MobileReader the phone and iPad viewer: it opens on the page alone; a tap on
 // it shows or hides the bars (top: back, title, page N/M, Write, tags, more;
 // bottom: filmstrip and scrubber), which hide again HIDE_MS after the last
-// touch on them. Swipe to page.
-export default function MobileReader({ file, page, pages, loaded, goTo, documentProps, onBack,
+// touch on them. Swipe to page. Until the PDF is here, and with no connection
+// (offline), it shows the page as this browser last drew it.
+export default function MobileReader({ offline, onDrawn, onPeekPages, file, page, pages, loaded, goTo, documentProps, onBack,
   docTagList, pageTags, tagged, editTags, busy, suggest, pageId, onDownloadPdf, onDownloadRmdoc, onWrite }) {
   const [chrome, setChrome] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -34,7 +38,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
     return () => clearTimeout(id);
   }, [chrome, sheet, menu, poked]);
   // the page whose canvas is on screen (lags `page` while the next one draws)
-  const [drawn, setDrawn] = useState(page);
+  const [drawn, setDrawn] = useState(null);
   const box = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -44,7 +48,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
     });
     if (box.current) ro.observe(box.current);
     return () => ro.disconnect();
-  }, [loaded]);
+  }, [loaded, offline]);
   // the reader covers the app: the page behind must not scroll
   useEffect(() => {
     const old = document.body.style.overflow;
@@ -69,7 +73,6 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
     const c = e.changedTouches[0];
     const dx = c.clientX - t.x, dy = c.clientY - t.y;
     swiped.current = t.fingers > 1 || Math.abs(dx) >= TAP_SLOP_PX || Math.abs(dy) >= TAP_SLOP_PX;
-    if (!loaded) return;
     const step = swipeStep(dx, dy, t.fingers);
     if (step === 1 && page < pages) goTo(page + 1);
     else if (step === -1 && page > 1) goTo(page - 1);
@@ -79,6 +82,19 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
     setChrome((v) => !v);
     poke();
   };
+
+  // touches on the page, or on its saved picture
+  const area = { onClick: onTap, onTouchStart, onTouchMove, onTouchEnd,
+    style: { flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#adb5bd", overflow: "hidden" } };
+  // as wide as the page will be: the reader covers the window
+  const peekWidth = Math.floor(Math.min(window.innerWidth, window.innerHeight * PAGE_RATIO));
+  const peek = (none) => (
+    <div {...area} data-testid="peek-area">
+      <div style={{ position: "relative", width: peekWidth, height: Math.round(peekWidth / PAGE_RATIO), overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <PagePeek docId={file.id} page={page} onPages={onPeekPages} style={{ position: "absolute", left: 0, top: 0, width: "100%" }} none={<span style={{ padding: 24, textAlign: "center" }}>{none}</span>} />
+      </div>
+    </div>
+  );
 
   const name = file.data?.name || "";
   const folder = (file.from || file.parent)?.data?.name;
@@ -116,21 +132,21 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
         </div>
       )}
 
-      <Document {...documentProps} className="reader-doc">
-        <div ref={box} data-testid="page-area" onClick={onTap}
-          onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-          style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#adb5bd", overflow: "hidden" }}>
+      <Document {...documentProps} className="reader-doc" loading={peek("Loading…")}
+        noData={peek(offline ? NOT_KEPT : "Loading…")} error={peek(NOT_KEPT)}>
+        <div ref={box} data-testid="page-area" {...area}>
             {loaded && pageWidth && (
               // fixed-size frame: the layout never collapses while a page loads,
               // and the last drawn page stays underneath until the new one is drawn
               <div style={{ position: "relative", width: pageWidth, height: Math.round(pageWidth / PAGE_RATIO), background: "#fff" }}>
-                {drawn !== page && drawn >= 1 && drawn <= pages && (
+                {drawn !== page && drawn !== null && drawn >= 1 && drawn <= pages && (
                   <Page key={`p${drawn}`} pageNumber={drawn} width={pageWidth} loading=""
                     renderAnnotationLayer={false} renderTextLayer={false} className="reader-under" />
                 )}
-                <div style={{ position: "absolute", inset: 0 }}>
+                {drawn !== page && <PagePeek docId={file.id} page={page} style={{ position: "absolute", left: 0, top: 0, width: "100%" }} />}
+                <div style={{ position: "absolute", inset: 0 }} data-testid="page-now">
                   <Page key={`p${page}`} pageNumber={page} width={pageWidth} loading=""
-                    onRenderSuccess={() => setDrawn(page)}
+                    onRenderSuccess={() => { setDrawn(page); onDrawn(box.current && box.current.querySelector('[data-testid="page-now"] canvas')); }}
                     renderAnnotationLayer={false} renderTextLayer={false} />
                 </div>
               </div>

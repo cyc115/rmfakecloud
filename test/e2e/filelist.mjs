@@ -81,7 +81,7 @@ async function session(name, opts) {
   const ok = (cond, what) => { lines.push(`${cond ? "ok  " : "FAIL"} ${name}: ${what}`); if (!cond) failed++; };
   const srv = await server();
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
-  const ctx = await browser.newContext({ reducedMotion: "reduce", ...opts });
+  const ctx = await browser.newContext({ reducedMotion: "reduce", serviceWorkers: "block", ...opts });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   const errors = [], posts = [];

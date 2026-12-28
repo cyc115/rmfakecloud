@@ -35,7 +35,7 @@ const key = crypto.pbkdf2Sync(secret, "todo some salt", 10000, 32, "sha256");
 const jwt = `${unsigned}.${crypto.createHmac("sha256", key).update(unsigned).digest("base64url")}`;
 
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ ...devices["Pixel 7"] });
+const ctx = await browser.newContext({ ...devices["Pixel 7"], serviceWorkers: "block" });
 const host = new URL(base).hostname;
 await ctx.addCookies([{ name: ".Authrmfakecloud", value: jwt, domain: host, path: "/", httpOnly: true }]);
 await ctx.addInitScript(() => {

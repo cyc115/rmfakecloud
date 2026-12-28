@@ -1,4 +1,5 @@
 import constants from "../common/constants.js";
+import { cacheForget } from "../common/pageCache.js";
 import { jwtDecode } from "jwt-decode";
 
 class ApiServices {
@@ -35,6 +36,7 @@ class ApiServices {
   }
   logout() {
     removeUser();
+    cacheForget();  // the pages kept in this browser
     fetch(`${constants.ROOT_URL}/logout`);
   }
 
@@ -116,6 +118,12 @@ class ApiServices {
       headers: this.header(),
       cache: "no-store",
     }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+  }
+
+  // a page's strokes (rm-pages' page view), for the page cache
+  pageInk(id, n) {
+    return fetch(`${constants.ROOT_URL}/edit/docs/${encodeURIComponent(id)}/pages/${n}`, { method: "GET", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
   }
 
   listDocument() {

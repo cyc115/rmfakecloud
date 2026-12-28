@@ -12,7 +12,7 @@ import (
 // notInSpec routes that serve the web UI's static files, not an API
 var notInSpec = map[string]bool{
 	"GET /favicon.ico": true, "GET /robots.txt": true,
-	"GET /manifest.webmanifest": true, "GET /apple-touch-icon.png": true,
+	"GET /manifest.webmanifest": true, "GET /sw.js": true, "GET /apple-touch-icon.png": true,
 	"GET /icon-192.png": true, "GET /icon-512.png": true, "GET /icon-maskable-512.png": true,
 	"GET /assets/{filepath}": true, "HEAD /assets/{filepath}": true,
 }
