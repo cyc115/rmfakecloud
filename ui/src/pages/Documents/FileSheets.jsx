@@ -8,7 +8,7 @@ import { parentIdOf } from "./move";
 
 // The dialogs of the file list's action bar. On phones they are sheets at the
 // bottom of the screen (App.scss .file-sheet), elsewhere ordinary dialogs.
-function Sheet({ title, onClose, children }) {
+export function Sheet({ title, onClose, children }) {
   return (
     <Modal show onHide={onClose} dialogClassName="file-sheet" centered scrollable aria-labelledby="file-sheet-title">
       <Modal.Header closeButton closeVariant="white"><Modal.Title id="file-sheet-title" as="h3">{title}</Modal.Title></Modal.Header>

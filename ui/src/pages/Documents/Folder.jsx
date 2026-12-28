@@ -11,9 +11,9 @@ import apiservice from "../../services/api.service"
 import useIsMobile from "../../hooks/useIsMobile";
 import styles from "./Documents.module.scss"
 
-import Upload from "./Upload"
+import useUpload from "./Upload"
 import FileList from "./FileList";
-import FilterBar, { SavedFilters } from "./FilterBar";
+import FilterBar from "./FilterBar";
 import NameTag from "../../components/NameTag"
 import { FilterSheet, GoneFilterSheet, MoveSheet, PurgeSheet, RenameSheet, TagSheet } from "./FileSheets";
 import { NO_FILTER, docsUnder, filterText, isFiltering, matchesFilter, restoreMoves, sameFilter } from "./fileOps";
@@ -34,6 +34,8 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
 
   const folder = selection
   const inTrash = !!index.get(folder?.id)?.inTrash;
+
+  const upload = useUpload({ filesUploaded: onUpdate, uploadFolder: folder?.id, disabled: !folder || inTrash });
 
   // the tree's own nodes can lack children (closed folders, a tree search), so the documents
   // come from the entries; from: where closing the file leads back to
@@ -130,7 +132,9 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
   );
 
   return (
-    <div className={n > 0 && isMobile ? "file-pane selecting" : "file-pane"}>
+    <div {...upload.paneProps} className={`file-pane${n > 0 && isMobile ? " selecting" : ""}${upload.dragging ? " dropping" : ""}`}>
+      {upload.input}
+      {upload.dragging && <div className="file-drop" role="status">Drop to upload to {folder.data.name}</div>}
       <Navbar style={{ marginLeft: '-12px' }}>
         { folder && (<div className="breadcrumbs"><NameTag node={folder} onSelect={onSelect} /></div>) }
       </Navbar>
@@ -144,7 +148,7 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
       ) : (
         <div className="file-toolbar">
           {!inTrash && <Button size="sm" variant="outline-secondary" onClick={() => setShowCreateFolder(true)}>Create Folder</Button>}
-          {!inTrash && isMobile && <Upload filesUploaded={onUpdate} uploadFolder={selection.id} />}
+          {!inTrash && upload.button}
           <div className={styles.stretch}></div>
           <ToggleButtonGroup type="radio" value={listStyle} onChange={(v) => setListStyle(v)} name="liststyle">
             <ToggleButton id="grid" size="sm" value="grid" variant="outline" aria-label="Grid">
@@ -157,14 +161,10 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
         </div>
       )}
 
-      {!inTrash && !isMobile && <Upload filesUploaded={onUpdate} uploadFolder={selection.id} />}
       {!inTrash && (
-        <SavedFilters saved={filters.saved} index={index} folderId={folder.id} filter={filter}
-          onOpen={(f, on) => (on ? onFilter(NO_FILTER) : filters.open(f))} onGone={(f) => setSheet({ gone: f })} />
-      )}
-      {!inTrash && (
-        <FilterBar items={docs.map((d) => d.data)} filter={filter} onChange={onFilter}
-          savedAs={savedAs} onSave={() => setSheet("filter")} onRemove={removeFilter} />
+        <FilterBar items={docs.map((d) => d.data)} filter={filter} onChange={onFilter} saved={filters.saved} savedAs={savedAs} index={index}
+          onOpen={(f, on) => (on ? onFilter(NO_FILTER) : filters.open(f))} onGone={(f) => setSheet({ gone: f })}
+          onSave={() => setSheet("filter")} onRemove={removeFilter} />
       )}
       <FileList
         listStyle={listStyle}

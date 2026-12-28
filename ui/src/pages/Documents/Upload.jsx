@@ -1,12 +1,10 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useDropzone } from "react-dropzone";
 import Button from "react-bootstrap/Button";
 import Spinner from "react-bootstrap/Spinner";
 import { toast } from "react-toastify";
 import apiservice from "../../services/api.service";
-
-import styles from "./Documents.module.scss";
-import useIsMobile from "../../hooks/useIsMobile";
+import { MOVE_TYPE } from "./move";
 
 async function uploadFilesInBatches(files, uploadFolder, batchSize = 100) {
   const totalFiles = files.length;
@@ -35,16 +33,14 @@ async function uploadFilesInBatches(files, uploadFolder, batchSize = 100) {
   }
 }
 
-export default function StyledDropzone({filesUploaded, uploadFolder}) {
+// useUpload uploads into a folder: files dropped anywhere on the pane that gets
+// getRootProps, or picked with the button (open). disabled: the Trash
+export default function useUpload({ filesUploaded, uploadFolder, disabled }) {
   const [uploading, setUploading] = useState(false);
-  const isMobile = useIsMobile();
-
-  var onDrop = async (acceptedFiles) => {
+  const onDropAccepted = async (files) => {
     try {
       setUploading(true);
-      // TODO: add loading and error handling
-      await uploadFilesInBatches(acceptedFiles, uploadFolder);
-      // await delay(100)
+      await uploadFilesInBatches(files, uploadFolder);
       filesUploaded();
     } catch (e) {
       toast.error("upload error" + e.toString());
@@ -52,54 +48,29 @@ export default function StyledDropzone({filesUploaded, uploadFolder}) {
       setUploading(false);
     }
   };
-
-  const {
-    getRootProps,
-    getInputProps,
-    isDragActive,
-    isDragAccept,
-    isDragReject,
-  } = useDropzone({
-     accept: {
-      "application/pdf":[], 
-      "application/zip":[".zip", ".rmdoc"], 
-      "application/epub+zip":[],
-     },
-    onDropAccepted: onDrop,
+  const { getRootProps, getInputProps, open, isDragActive } = useDropzone({
+    accept: {
+      "application/pdf": [],
+      "application/zip": [".zip", ".rmdoc"],
+      "application/epub+zip": [],
+    },
+    onDropAccepted,
+    onDropRejected: (files) => toast.error(`Not uploaded: ${files.map((f) => f.file.name).join(", ")}. Only PDF, EPUB, ZIP and RMDOC files up to 1 GB.`),
     maxSize: 1 * 1024 * 1024 * 1024, // 1GB
+    noClick: true,
+    noKeyboard: true,
+    disabled: disabled || uploading,
   });
-
-  const className = useMemo(() => {
-    return `${styles.upload}
-            ${isDragActive ? styles.uploadActive : ""}
-            ${isDragAccept ? styles.uploadAccept : ""}
-            ${isDragReject ? styles.uploadReject : ""}`;
-  }, [isDragActive, isDragReject, isDragAccept]);
-
-  if (isMobile) {
-    // phones have nothing to drop: a button in the toolbar, not a third of the screen
-    return (
-      <div {...getRootProps({ role: undefined, tabIndex: undefined })}>
-        <input {...getInputProps()} aria-label="Upload files" />
-        <Button size="sm" variant="outline-secondary" disabled={uploading}>
-          {uploading ? <Spinner animation="border" size="sm" /> : "Upload"}
-        </Button>
-      </div>
-    );
-  }
-
-  if (!uploading) {
-    return (
-      <div {...getRootProps({ className })}>
-        <input {...getInputProps()} />
-        <p>Drag &apos;n&apos; drop some files here, or click to select files to upload</p>
-      </div>
-    );
-  } else {
-    return (
-      <div>
-        <Spinner animation="grow" />
-      </div>
-    );
-  }
+  // rows dragged to a folder are moves, not uploads
+  const notMoves = (e) => { if (Array.from(e.dataTransfer?.types || []).includes(MOVE_TYPE)) e.stopPropagation(); };
+  return {
+    paneProps: getRootProps({ role: undefined, tabIndex: undefined, onDragEnter: notMoves, onDragOver: notMoves, onDrop: notMoves }),
+    dragging: isDragActive,
+    input: <input {...getInputProps()} aria-label="Upload files" />,
+    button: (
+      <Button size="sm" variant="outline-secondary" disabled={uploading} onClick={open}>
+        {uploading ? <Spinner animation="border" size="sm" aria-label="Uploading" /> : "Upload"}
+      </Button>
+    ),
+  };
 }

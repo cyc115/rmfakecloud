@@ -113,18 +113,18 @@ export const filterText = ({ status, tags }) => [STATE_LABEL[status], ...tags.ma
 const STATES = ["unread", "reading", "finished"];
 // filterChoices what the documents can be filtered by: {total, statuses: [{status, count}],
 // tags: [{key, tag, count}]}. A count is what the list shows once it is tapped, on top of the
-// filter that is on; choices that would show nothing are left out, except those that are on.
+// filter that is on (total: once the status is off). Everything the documents have stays listed,
+// also with a count of 0, so nothing moves while tapping.
 export function filterChoices(items, filter) {
   const taggedOnly = items.filter((d) => matchesFilter(d, { ...filter, status: "" }));
   const statuses = STATES.map((status) => ({ status, count: taggedOnly.filter((d) => readingState(d) === status).length }))
-    .filter((s) => s.count > 0 || s.status === filter.status);
+    .filter((s) => s.status === filter.status || items.some((d) => readingState(d) === s.status));
   const shown = items.filter((d) => matchesFilter(d, filter));
-  // the order is by use in the whole folder, so chips do not jump about while tapping
   const tags = tagCounts(Object.fromEntries(items.map((d) => [d.id, d.tags || []]))).map(({ tag }) => {
     const key = normalizePageTag(tag);
     return { key, tag, count: shown.filter((d) => (d.tags || []).some((t) => normalizePageTag(t) === key)).length };
-  }).filter((t) => t.count > 0 || filter.tags.includes(t.key));
-  return { total: items.length, statuses, tags };
+  });
+  return { total: taggedOnly.length, statuses, tags };
 }
 
 // rulesForTag the automation rules that adding the tag can start: on, live,

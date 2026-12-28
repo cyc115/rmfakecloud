@@ -79,47 +79,6 @@
     border-bottom: 2px solid $foreground1;
 }
 
-.upload {
-    display: flex;
-
-    flex: 1;
-    align-items: center;
-    flex-direction: column;
-
-    margin: 0;
-    padding: 20px;
-    border: 2px dashed;
-    border-top: none;
-    color: $foreground1;
-    background-color: $background1;
-
-    outline: none;
-    transition: border .24s ease-in-out;
-
-    border-color: $foreground1;
-
-    &.uploadActive {
-        border-color: $action;
-    }
-
-    &.uploadAccept {
-        border-color: $accept;
-    }
-
-    &.uploadReject {
-        border-color: $reject;
-    }
-}
-
-.uploadWaiting {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    padding-top: 1em;
-    border: none;
-    width: 100%;
-    background-color: transparent;
-}
 @media (max-width: 767.98px) {
     .page:global(.container-fluid) {
         height: auto;
@@ -145,13 +104,5 @@
         height: 45vh;
         margin-bottom: 12px;
         border-bottom: 1px solid $foreground1;
-    }
-
-    .upload {
-        padding: 12px;
-
-        p {
-            margin: 0;
-        }
     }
 }

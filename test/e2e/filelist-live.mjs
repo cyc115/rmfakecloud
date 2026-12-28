@@ -1,4 +1,4 @@
-// Read-only check of the live file list: opens a folder, unfolds a series, tries the filter chips, ticks files, opens the Move and Tag sheets, on a phone and
+// Read-only check of the live file list: opens a folder, unfolds a series, tries the filter, ticks files, opens the Move and Tag sheets, on a phone and
 // a Mac window. Every request that would change something is answered here and counted as a failure; the
 // tag sheet's POST documents/tags without add/remove only reads and goes through.
 //   RMFC_URL=https://remarkable.svc.mikechen.info RMFC_JWT_SECRET=... FOLDER=<folder id> node test/e2e/filelist-live.mjs
@@ -49,20 +49,37 @@ for (const [name, opts] of [["phone", { viewport: { width: 412, height: 915 }, i
       await page.screenshot({ path: `${out}/${name}-series.png` });
       await series.first().click();
     }
-    // the filter: the count on a chip is the number of rows it gives
-    const chips = page.getByTestId("filter-bar").getByRole("button");
-    console.log(`     ${name}: ${(await chips.allInnerTexts()).join(" | ")}`);
-    for (const t of ["Unread", "Reading", "Finished", "#"]) {
-      const chip = chips.filter({ hasText: t }).first();
-      if (!(await chip.count())) continue;
-      const want = Number((await chip.locator("small").innerText()));
-      await chip.click();
+    // the filter, one row: the count on a choice is the number of files it gives
+    const bar = page.getByTestId("filter-bar");
+    const high = await bar.evaluate((e) => e.clientHeight);
+    ok(high < 60, `${name}: the filter is one row (${high}px): ${(await bar.innerText()).replace(/\s+/g, " ")}`);
+    const check = async (t, want) => {
       await page.waitForTimeout(200);
       const folded = (await series.locator("small").allInnerTexts()).reduce((n, x) => n + Number(x.match(/\d+/)[0]) - 1, 0);
       ok(await rows.count() + folded === want, `${name}: ${t} shows ${await rows.count()} rows for ${want} files`);
-      ok(await page.getByRole("button", { name: /(Save|Rename) filter/ }).isVisible(), `${name}: ${t} can be saved`);
-      await page.screenshot({ path: `${out}/${name}-filter-${t === "#" ? "tag" : t}.png` });
-      await chip.click();
+      await page.screenshot({ path: `${out}/${name}-filter-${t}.png` });
+    };
+    for (const t of ["Unread", "Reading", "Finished"]) {
+      const b = bar.getByRole("button", { name: t });
+      if (!(await b.count())) continue;
+      await b.click();
+      await check(t, Number(await b.locator("small").innerText()));
+      ok(await bar.getByRole("button", { name: "Save filter" }).isVisible() || await bar.getByRole("button", { name: "Saved filters" }).isVisible(), `${name}: ${t} can be saved`);
+    }
+    if (await bar.getByRole("button", { name: "All" }).count()) await bar.getByRole("button", { name: "All" }).click();
+    if (await bar.getByRole("button", { name: "Tags" }).count()) {
+      await bar.getByRole("button", { name: "Tags" }).click();
+      const tag = page.locator(".filter-tags label:not(.none)").first();
+      await tag.waitFor();
+      const want = Number(await tag.locator("small").innerText());
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: `${out}/${name}-tags-menu.png` });
+      await tag.click();
+      const show = page.getByRole("dialog").getByRole("button", { name: /^Show/ });
+      if (await show.count()) await show.click(); else await page.keyboard.press("Escape");
+      await page.locator(".filter-tags").waitFor({ state: "hidden" });
+      await check("tag", want);
+      await bar.locator(".picked").click();
     }
     const files = rows.filter({ has: page.locator(".filelist-metadata", { hasText: /Bytes|KB|MB/ }), hasNot: page.locator(".filelist-series") });
     const n = Math.min(3, await files.count());

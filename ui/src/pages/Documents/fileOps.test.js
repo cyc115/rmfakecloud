@@ -86,13 +86,14 @@ test("matchesFilter wants the state and every tag", () => {
   assert.deepEqual(ids({ status: "finished", tags: ["paper"] }), []);
 });
 
-test("filterChoices counts what a tap would show, and keeps a choice that is on", () => {
+test("filterChoices counts what a tap would show, and keeps every choice in place", () => {
   assert.deepEqual(filterChoices(shelf, NO_FILTER), { total: 5,
     statuses: [{ status: "unread", count: 1 }, { status: "reading", count: 2 }, { status: "finished", count: 1 }],
     tags: [{ key: "ai", tag: "AI", count: 2 }, { key: "paper", tag: "Paper", count: 2 }] });
   const f = filterChoices(shelf, { status: "finished", tags: ["paper"] });
   assert.deepEqual(f.statuses.map((s) => [s.status, s.count]), [["unread", 1], ["reading", 1], ["finished", 0]]);
-  assert.deepEqual(f.tags.map((t) => [t.key, t.count]), [["paper", 0]]);
+  assert.deepEqual(f.tags.map((t) => [t.key, t.count]), [["ai", 0], ["paper", 0]]);
+  assert.equal(f.total, 2);
   assert.deepEqual(filterChoices([{ id: "nb" }], NO_FILTER), { total: 1, statuses: [], tags: [] });
 });
 
