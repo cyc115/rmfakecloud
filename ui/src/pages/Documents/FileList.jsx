@@ -10,6 +10,7 @@ import FileIcon from "./FileIcon";
 import moment from "moment";
 import { MOVE_TYPE, dragIds, movedIds } from "./move";
 import { itemsText } from "./fileOps";
+import DocFacts from "./DocFacts";
 
 // optional: load user-specific locale from config
 // moment.locale(locale); // eg. 'de' or 'fr'
@@ -22,7 +23,7 @@ function formatBytes(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, allSelected, onSelectAll, onMove, canDrop, fromName }) {
+export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, allSelected, onSelectAll, onMove, canDrop, noteOf }) {
   // drag and drop: any row drags (with the selection when it is part of it); folders take drops
   const [dropId, setDropId] = useState(null);
   const dragProps = (node) => {
@@ -111,8 +112,9 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
         header: 'Name',
         cell: ({ row }) => (
           <div className={isFolderClassName(row.original)}>
-            {row.original.data.name}
-            {fromName && fromName(row.original.data) && <small className="filelist-from">from {fromName(row.original.data)}</small>}
+            <span className="filelist-name">{row.original.data.name}</span>
+            {noteOf && noteOf(row.original.data) && <small className="filelist-note">{noteOf(row.original.data)}</small>}
+            <DocFacts item={row.original.data} />
           </div>
         ),
         sortingFn: (rowA, rowB) => {
@@ -153,7 +155,7 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
         sortDescFirst: true, // Default to newest first for this column
       },
     ],
-    [selectedIds, onSelectItem, allSelected, onSelectAll, fromName]
+    [selectedIds, onSelectItem, allSelected, onSelectAll, noteOf]
   );
 
   const table = useReactTable({
@@ -207,6 +209,7 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
       </div>
       <div className="filegrid-metadata">
         <span>{formatBytes(file.data.size)}</span>
+        <DocFacts item={file.data} />
       </div>
     </div>
   );

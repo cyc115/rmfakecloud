@@ -81,7 +81,7 @@ export default function MobileReader({ file, page, pages, loaded, goTo, document
   };
 
   const name = file.data?.name || "";
-  const folder = file.parent?.data?.name;
+  const folder = (file.from || file.parent)?.data?.name;
   const tagCount = docTagList.length + (pageTags ? pageTags.length : 0);
 
   return (

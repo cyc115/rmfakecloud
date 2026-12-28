@@ -132,21 +132,23 @@ export default function FileViewer({ file, onSelect }) {
   // remember the page shown: here at once, on the server after a pause, and
   // right away when the viewer closes or the tab goes away
   const pendingSave = useRef(null);
+  const pagesNow = useRef(0);
+  pagesNow.current = pages;
   useEffect(() => {
     if (!loaded) return;
     writeLocalPage(file.id, page);
     pendingSave.current = page;
     const timer = setTimeout(() => {
       pendingSave.current = null;
-      apiservice.putViewPosition(file.id, page).catch(() => {});
+      apiservice.putViewPosition(file.id, page, pages).catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
-  }, [file.id, page, loaded]);
+  }, [file.id, page, pages, loaded]);
   useEffect(() => {
     const flush = () => {
       const p = pendingSave.current;
       pendingSave.current = null;
-      if (p) apiservice.putViewPosition(file.id, p, true).catch(() => {});
+      if (p) apiservice.putViewPosition(file.id, p, pagesNow.current, true).catch(() => {});
     };
     window.addEventListener("pagehide", flush);
     return () => { window.removeEventListener("pagehide", flush); flush(); };
@@ -307,7 +309,7 @@ export default function FileViewer({ file, onSelect }) {
     if (!ed && pdfTask.current) { pdfTask.current.destroy().catch(() => {}); pdfTask.current = null; pdfAsk.current = 0; }
   };
   const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage };
-  const toFolder = () => onSelect(file.parent);
+  const toFolder = () => onSelect(file.from || file.parent);
 
   // Mac and iPad: a notebook Mike may write in is read and written on one screen; ?edit=1 opens it with
   // the pen picked

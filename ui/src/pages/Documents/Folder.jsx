@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Navbar from 'react-bootstrap/Navbar';
 import { Button, InputGroup, Form } from "react-bootstrap";
 import Modal from 'react-bootstrap/Modal';
@@ -13,14 +13,17 @@ import styles from "./Documents.module.scss"
 
 import Upload from "./Upload"
 import FileList from "./FileList";
+import FilterBar from "./FilterBar";
 import NameTag from "../../components/NameTag"
 import { MoveSheet, PurgeSheet, RenameSheet, TagSheet } from "./FileSheets";
-import { restoreMoves } from "./fileOps";
+import { NO_FILTER, docsUnder, isFiltering, matchesFilter, restoreMoves } from "./fileOps";
 import { parentIdOf } from "./move";
+import { findPseudoNode } from "./pseudoTree";
 
 // Folder one folder: its toolbar and file list. Ticking files swaps the
-// toolbar for the selection bar; ops (index.jsx) does the changes.
-export default function Folder({ selection, onSelect, onUpdate, entries, index, ops }) {
+// toolbar for the selection bar; ops (index.jsx) does the changes. A filter
+// lists the matching documents of the folder and its subfolders instead.
+export default function Folder({ selection, onSelect, onUpdate, entries, index, ops, filter, onFilter }) {
   const [listStyle, setListStyle] = useState("list");
   const [folderName, setFolderName] = useState("");
   const [showCreateFileModal, setShowCreateFolder] = useState(false);
@@ -32,10 +35,20 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
   const folder = selection
   const inTrash = !!index.get(folder?.id)?.inTrash;
 
-  // ids that left this folder (moved, deleted) must not stay selected: the actions would hit them
+  // the tree's own nodes can lack children (closed folders, a tree search), so the documents
+  // come from the entries; from: where closing the file leads back to
+  const docs = useMemo(
+    () => (folder && !inTrash ? docsUnder(findPseudoNode(entries, folder.id)).map((d) => ({ ...d, from: folder })) : []),
+    [entries, folder, inTrash]);
+  const filtering = !inTrash && isFiltering(filter);
+  const items = useMemo(
+    () => (filtering ? docs.filter((d) => matchesFilter(d.data, filter)) : folder?.children || []),
+    [filtering, filter, docs, folder, folder?.children]);
+
+  // ids that left the list (moved, deleted, filtered out) must not stay selected: the actions would hit them
   useEffect(() => {
-    setSelectedIds((prev) => prev.filter((id) => folder?.children?.some((c) => c.id === id)));
-  }, [folder, folder?.children]);
+    setSelectedIds((prev) => prev.filter((id) => items.some((c) => c.id === id)));
+  }, [items]);
 
   const onCreateFolderClick = async () => {
     try {
@@ -59,8 +72,12 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
     return "nothing selected"
   }
 
-  const items = folder.children || [];
   const n = selectedIds.length;
+  const noteOf = (item) => {
+    if (inTrash) { const from = ops.trashedFromName(item); return from && `from ${from}`; }
+    const at = index.get(item.id)?.parentId;
+    return at !== folder.id && `in ${index.get(at)?.item.name}`;
+  };
   const all = n > 0 && n === items.length;
   const taggable = selectedIds.filter((id) => !index.get(id)?.item.isFolder);
   const selectAll = () => setSelectedIds(all ? [] : items.map((c) => c.id));
@@ -132,6 +149,7 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
       )}
 
       {!inTrash && !isMobile && <Upload filesUploaded={onUpdate} uploadFolder={selection.id} />}
+      {!inTrash && <FilterBar items={docs.map((d) => d.data)} filter={filter} onChange={onFilter} />}
       <FileList
         listStyle={listStyle}
         files={items}
@@ -143,8 +161,11 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
         onSelectAll={selectAll}
         onMove={ops.drop}
         canDrop={ops.canDrop}
-        fromName={inTrash ? ops.trashedFromName : undefined}
+        noteOf={inTrash || filtering ? noteOf : undefined}
       />
+      {filtering && items.length === 0 && (
+        <p className="file-filter-none">No file matches. <button type="button" onClick={() => onFilter(NO_FILTER)}>Show all</button></p>
+      )}
       {n > 0 && isMobile && actionBar}
 
       {sheet === "move" && (
@@ -155,7 +176,7 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
         <MoveSheet ids={sheet.restore} entries={entries} verb="Restore" onClose={finish} onFolderCreated={ops.reload}
           onMove={async (to) => { await ops.move(sheet.restore, to.id, to.name); finish(); }} />
       )}
-      {sheet === "tag" && <TagSheet ids={taggable} entries={entries} onClose={finish} />}
+      {sheet === "tag" && <TagSheet ids={taggable} entries={entries} onClose={() => { finish(); onUpdate(); }} />}
       {sheet === "rename" && n === 1 && (
         <RenameSheet name={index.get(selectedIds[0])?.item.name || ""} onClose={() => setSheet(null)}
           onRename={async (name) => { await ops.rename(selectedIds[0], name); finish(); }} />

@@ -27,6 +27,8 @@ const viewPosFile = "viewer-positions.json"
 type viewPos struct {
 	Page int       `json:"page"`
 	At   time.Time `json:"at"`
+	// Pages as the viewer counted them; 0 = not told
+	Pages int `json:"pages,omitempty"`
 }
 
 // viewPosResp GET documents/:docid/position
@@ -89,7 +91,16 @@ func tabletPos(src renderSource, uid, docID string) (int, time.Time, bool) {
 		return 0, time.Time{}, false
 	}
 	doc, err := tree.FindDoc(docID)
-	if err != nil || doc.LastOpened == "" {
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	return docPos(doc)
+}
+
+// docPos the last page of doc opened on the tablet (1-based) and when; false
+// when it never was
+func docPos(doc *models.HashDoc) (int, time.Time, bool) {
+	if doc.LastOpened == "" {
 		return 0, time.Time{}, false
 	}
 	at, err := models.ToTime(doc.LastOpened)
@@ -137,17 +148,18 @@ func (app *ReactAppWrapper) putViewPosition(c *gin.Context) {
 	uid := userID(c)
 	docID := common.ParamS(docIDParam, c)
 	var req struct {
-		Page int `json:"page"`
+		Page  int `json:"page"`
+		Pages int `json:"pages"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Page < 1 || docID == "" {
-		badReq(c, "body must be {page: N} with N >= 1")
+	if err := c.ShouldBindJSON(&req); err != nil || req.Page < 1 || req.Pages < 0 || docID == "" {
+		badReq(c, "body must be {page: N, pages: M} with N >= 1; pages is optional")
 		return
 	}
 	viewPosMu.Lock()
 	defer viewPosMu.Unlock()
 	m, err := app.loadViewPos(uid)
 	if err == nil {
-		m[docID] = viewPos{Page: req.Page, At: time.Now().UTC()}
+		m[docID] = viewPos{Page: req.Page, At: time.Now().UTC(), Pages: req.Pages}
 		err = app.saveViewPos(uid, m)
 	}
 	if err != nil {

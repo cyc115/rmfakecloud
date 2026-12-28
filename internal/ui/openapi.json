@@ -2697,7 +2697,7 @@
       "get": {
         "operationId": "listDocuments",
         "summary": "Whole document tree (folders, notebooks, PDFs)",
-        "description": "Every folder and document of the user as a tree: `Entries` is My files, `Trash` the Trash. Use it to resolve a name or path to an id (e.g. `Notebooks / inbox`, Mike's personal daily notebook, is `7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5`). Names only, no contents or page lists; page ids come from `GET /ui/api/documents/{docid}/tags`. Read-only, fast (cached tree). An item in the Trash has `trashedFrom`, the id of the folder it came from (`\"\"` = My files), when the move was made through this API and the folder still exists.",
+        "description": "Every folder and document of the user as a tree: `Entries` is My files, `Trash` the Trash. Use it to resolve a name or path to an id (e.g. `Notebooks / inbox`, Mike's personal daily notebook, is `7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5`). No contents or page lists; each document has its tags and, for PDFs and EPUBs, `reading` (how far it was read); page ids come from `GET /ui/api/documents/{docid}/tags`. Read-only, fast (cached tree). An item in the Trash has `trashedFrom`, the id of the folder it came from (`\"\"` = My files), when the move was made through this API and the folder still exists.",
         "tags": [
           "documents"
         ],
@@ -8542,11 +8542,17 @@
                   "page": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "pages": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Pages the viewer counted; used for `reading` in the file list when the tablet has not counted them"
                   }
                 }
               },
               "example": {
-                "page": 60
+                "page": 60,
+                "pages": 200
               }
             }
           }
@@ -11331,6 +11337,35 @@
           "size": {
             "type": "integer",
             "description": "Bytes of all the document's blobs"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The document's own tags (not its pages'), as the tablet spells them. Absent when it has none."
+          },
+          "reading": {
+            "type": "object",
+            "description": "How far a PDF or EPUB was read: the newer of the tablet's and the web viewer's last page. Absent for notebooks, and for an opened document whose page count is not known. It is the page the document was left at, so a skim to the end counts as read.",
+            "required": [
+              "page",
+              "pages"
+            ],
+            "properties": {
+              "page": {
+                "type": "integer",
+                "description": "1-based page; 0 = never opened; equal to `pages` = read to the end"
+              },
+              "pages": {
+                "type": "integer",
+                "description": "0 when never opened and not counted yet"
+              }
+            },
+            "example": {
+              "page": 12,
+              "pages": 40
+            }
           },
           "trashedFrom": {
             "type": "string",

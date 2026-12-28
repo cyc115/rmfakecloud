@@ -1,4 +1,4 @@
-// Read-only check of the live file list: opens a folder, ticks files, opens the Move and Tag sheets, on a phone and
+// Read-only check of the live file list: opens a folder, tries the filter chips, ticks files, opens the Move and Tag sheets, on a phone and
 // a Mac window. Every request that would change something is answered here and counted as a failure; the
 // tag sheet's POST documents/tags without add/remove only reads and goes through.
 //   RMFC_URL=https://remarkable.svc.mikechen.info RMFC_JWT_SECRET=... FOLDER=<folder id> node test/e2e/filelist-live.mjs
@@ -39,6 +39,19 @@ for (const [name, opts] of [["phone", { viewport: { width: 412, height: 915 }, i
     const rows = page.locator(".filelist-item");
     await rows.first().waitFor();
     console.log(`     ${name}: list in ${Date.now() - t0} ms, ${await rows.count()} rows`);
+    // the filter: the count on a chip is the number of rows it gives
+    const chips = page.getByTestId("filter-bar").getByRole("button");
+    console.log(`     ${name}: ${(await chips.allInnerTexts()).join(" | ")}`);
+    for (const t of ["Unread", "Reading", "Finished", "#"]) {
+      const chip = chips.filter({ hasText: t }).first();
+      if (!(await chip.count())) continue;
+      const want = Number((await chip.locator("small").innerText()));
+      await chip.click();
+      await page.waitForTimeout(200);
+      ok(await rows.count() === want, `${name}: ${t} shows ${await rows.count()} of ${want}`);
+      await page.screenshot({ path: `${out}/${name}-filter-${t === "#" ? "tag" : t}.png` });
+      await chip.click();
+    }
     const files = rows.filter({ has: page.locator(".filelist-metadata", { hasText: /Bytes|KB|MB/ }) });
     const n = Math.min(3, await files.count());
     for (let i = 0; i < n; i++) await files.nth(i).locator(".filelist-tick").click();

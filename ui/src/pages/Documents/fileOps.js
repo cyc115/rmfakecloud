@@ -70,6 +70,53 @@ export function tagCounts(docs) {
   return [...by.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
+// readingState where a document stands: "unread", "reading" or "finished"
+// (left on its last page); null for notebooks and folders
+export function readingState(item) {
+  const r = item.reading;
+  if (!r) return null;
+  if (!r.page) return "unread";
+  return r.page >= r.pages ? "finished" : "reading";
+}
+
+// readingPercent 1..99 while reading
+export function readingPercent({ page, pages }) {
+  return Math.min(99, Math.max(1, Math.round((page / pages) * 100)));
+}
+
+// A filter of the file list: {status: "" or a readingState, tags: [normalised]}.
+// A document has to match the status and every tag.
+export const NO_FILTER = { status: "", tags: [] };
+export const isFiltering = (f) => !!f.status || f.tags.length > 0;
+export function matchesFilter(item, { status, tags }) {
+  if (status && readingState(item) !== status) return false;
+  if (!tags.length) return true;
+  const has = (item.tags || []).map(normalizePageTag);
+  return tags.every((t) => has.includes(t));
+}
+
+// docsUnder every document of a folder node, those of its subfolders too
+export function docsUnder(node) {
+  return (node?.children || []).flatMap((c) => (c.isLeaf ? [c] : docsUnder(c)));
+}
+
+const STATES = ["unread", "reading", "finished"];
+// filterChoices what the documents can be filtered by: {total, statuses: [{status, count}],
+// tags: [{key, tag, count}]}. A count is what the list shows once it is tapped, on top of the
+// filter that is on; choices that would show nothing are left out, except those that are on.
+export function filterChoices(items, filter) {
+  const taggedOnly = items.filter((d) => matchesFilter(d, { ...filter, status: "" }));
+  const statuses = STATES.map((status) => ({ status, count: taggedOnly.filter((d) => readingState(d) === status).length }))
+    .filter((s) => s.count > 0 || s.status === filter.status);
+  const shown = items.filter((d) => matchesFilter(d, filter));
+  // the order is by use in the whole folder, so chips do not jump about while tapping
+  const tags = tagCounts(Object.fromEntries(items.map((d) => [d.id, d.tags || []]))).map(({ tag }) => {
+    const key = normalizePageTag(tag);
+    return { key, tag, count: shown.filter((d) => (d.tags || []).some((t) => normalizePageTag(t) === key)).length };
+  }).filter((t) => t.count > 0 || filter.tags.includes(t.key));
+  return { total: items.length, statuses, tags };
+}
+
 // rulesForTag the automation rules that adding the tag can start: on, live,
 // and looking for this tag. config: GET automation
 export function rulesForTag(config, tag) {
