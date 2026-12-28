@@ -80,13 +80,8 @@ func firstInk(tree *models.HashTree, bs *fs.LocalBlobStorage, docID, pageID stri
 	retry := false
 	err = fs.UpdateTree(tree, bs, func(t *models.HashTree) error {
 		if retry {
-			// UpdateTree ignores a failed Mirror, and Mirror a failed document.
-			// The tree would then still hold this write's own entry, which must
-			// not read as "already landed": build the document afresh.
-			_ = t.Remove(docID) // an error only says it is gone
-			t.Hash = ""
-			if _, err := t.Mirror(bs); err != nil {
-				return fmt.Errorf("cannot re-read the tree: %w", err)
+			if err := rereadDoc(t, bs, docID); err != nil {
+				return err
 			}
 		}
 		retry = true
