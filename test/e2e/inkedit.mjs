@@ -125,7 +125,7 @@ function mockApi(page, log, ctl) {
       seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: [inkX(sh, BAKED.x0), BAKED.y * U, inkX(sh, BAKED.x1), BAKED.y * U] }] }] }));
   let strokeSeq = 0;
   const before = {}, fresh = () => crypto.randomBytes(32).toString("hex");
-  ctl.ink = ink; ctl.bases = []; ctl.asked = [];
+  ctl.ink = ink; ctl.pdfs = []; ctl.bases = []; ctl.asked = [];
   function pdfInk(route, req, p, json) {
     let m;
     if ((m = p.match(/^\/edit\/docs\/pdf-ink\/pages\/(\d+)\/base\.pdf$/))) {
@@ -171,7 +171,11 @@ function mockApi(page, log, ctl) {
       const r = pdfInk(route, req, p, json);
       if (r) return r;
     }
-    if ((m = p.match(/^\/documents\/([^/]+)$/))) return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf(pages, m[1] === "nb-long") });
+    if ((m = p.match(/^\/documents\/([^/]+)$/))) {
+      ctl.pdfs.push(req.headers().range || "whole");
+      if (ctl.hold.pdf) await ctl.hold.pdf;
+      return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf(pages, m[1] === "nb-long") }).catch(() => {});
+    }
     if (p.endsWith("/position")) return req.method() === "GET" ? json({ page: 0, source: "none" }) : json({});
     if (p.endsWith("/tags")) {
       if (req.method() === "POST") {
@@ -182,7 +186,7 @@ function mockApi(page, log, ctl) {
       return json({ tags: tags.doc, pages: pages.map((id) => ({ id, tags: tags[id] || [] })) });
     }
     if (p.startsWith("/automation/page-tags")) return json({ tags: [] });
-    if ((m = p.match(/^\/edit\/docs\/([^/]+)\/thumbs\/(\d+)$/))) return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
+    if ((m = p.match(/^\/edit\/docs\/([^/]+)\/thumbs\/(\d+)$/))) return route.fulfill({ status: 200, contentType: "image/png", body: (ctl.hold.thumbs && await ctl.hold.thumbs, PNG) }).catch(() => {});
     // pages: a live list the insert/remove/restore routes change, like rm-pages + rmfakecloud
     if ((m = p.match(/^\/edit\/docs\/([^/]+)\/pages\/(\d+)\/(insert|remove)$/))) {
       const n = +m[2], body = req.postDataJSON();
@@ -872,6 +876,32 @@ async function ipadFlow(s, name) {
   await cdp.detach();
 }
 
+// 6b. a page added and removed while nothing new gets through from the server (Mike, 2026-12-28, on a slow
+// link): the other pages keep their thumbnails and the page shown its picture, under the new numbers
+async function steadyPages(s, name) {
+  const { page, ctl } = s;
+  await goPage(s, 1);
+  const pics = () => page.evaluate(() => [...document.querySelectorAll('.ink-ed [data-r="strip"] a')].map((a) => (a.querySelector("img").naturalWidth ? 1 : 0)).join(""));
+  const strip = await page.locator('[data-r="strip"]').isVisible();
+  if (strip) ok(await until(s, async () => await pics() === "11"), `${name}: both thumbnails show`);
+  for (const k of [1, 2, 3, "pdf", "thumbs"]) ctl.hold[k] = gate();
+  const asked = ctl.pdfs.length;
+  await menu(page, "add-after");
+  ok(await pageNoIs(page, "2/3"), `${name}: nothing arrives: page 2 of 3 all the same`);
+  if (strip) ok(await pics() === "101", `${name}: nothing arrives: the old pages keep their thumbnails (${await pics()})`);
+  ctl.hold[2].open(); ctl.hold[2] = gate();  // adding ends once the new page's ink is here
+  await page.locator('[data-r="ptoast"]').filter({ hasText: "New page 2" }).waitFor({ timeout: 5000 });
+  await page.locator('[data-r="ptoastUndo"]').click();
+  ok(await pageNoIs(page, "2/2"), `${name}: nothing arrives: page removed, 2 of 2`);
+  if (strip) ok(await pics() === "11", `${name}: nothing arrives: both thumbnails still there`);
+  ok(await until(s, () => isImage(page)), `${name}: nothing arrives: the page shows its picture, not a blank page`);
+  await page.screenshot({ path: `${out}/${name}-steady.png` });
+  ok(ctl.pdfs.length > asked && ctl.pdfs.slice(asked).every((x) => x === "bytes=0-65535"), `${name}: the PDF is never asked for whole (${ctl.pdfs.slice(asked)})`);
+  for (const k of Object.keys(ctl.hold)) release(s, k);
+  ok(await until(s, async () => !(await isImage(page))), `${name}: then its ink`);
+  if (strip) ok(await until(s, async () => await pics() === "11"), `${name}: and every thumbnail`);
+}
+
 // 7. pages: add (+ Undo), remove with/without asking, Removed pages -> Restore
 async function pagesFlow(s, name, mac) {
   const { page } = s;
@@ -887,7 +917,7 @@ async function pagesFlow(s, name, mac) {
   from = s.log.length;
   await page.locator('[data-r="ptoastUndo"]').click();
   op = await waitOp(s, from, /\/remove$/);
-  ok(op && op.path.includes("/pages/2/remove") && op.body.page_id === "new1", `${name}: toast Undo removes the new page`);
+  ok(op && op.path.includes("/pages/2/remove") && /^new/.test(op.body.page_id), `${name}: toast Undo removes the new page`);
   ok(await page.locator('[data-r="dialog"]').isHidden(), `${name}: a blank page goes without asking`);
   ok(await pageNoIs(page, "2/2"), `${name}: back to 2 pages`);
   // remove page 1, which has ink: asks first
@@ -1355,6 +1385,7 @@ async function run(name, ctxOpts, phone) {
       ok(d.y > page.viewportSize().height * 0.75, `${name}: the tools are in a dock at the bottom`);
       await audit(s, `${name} editor`);
       await toolsFlow(s, name, kind);
+      await steadyPages(s, name);
       await pagesFlow(s, name, false);
       await netFlow(s, name);
       const pdfAgain = page.waitForRequest((r) => /\/ui\/api\/documents\/nb-inbox\?v=1/.test(r.url()), { timeout: 8000 }).then(() => true, () => false);
@@ -1372,6 +1403,7 @@ async function run(name, ctxOpts, phone) {
     if (kind === "ipad") await ipadFlow(s, name);
     await barFlow(s, name, kind);
     if (!(await pressed(page, "side"))) await R(page, "side").click();
+    await steadyPages(s, name);
     await pagesFlow(s, name, kind === "mac");
     await netFlow(s, name);
     await backFlow(s, name);

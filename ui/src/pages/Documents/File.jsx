@@ -21,6 +21,7 @@ import apiservice from "../../services/api.service"
 import NameTag from "../../components/NameTag"
 
 import { pdfjs, Document, Page } from "react-pdf";
+import { openPdf } from "./pdfRange";
 // import 'react-pdf/dist/Page/AnnotationLayer.css';
 // import 'react-pdf/dist/Page/TextLayer.css';
 // import 'react-pdf/dist/Page/TextLayer.css';
@@ -284,16 +285,26 @@ export default function FileViewer({ file, onSelect }) {
   },[pdfjs])
 
   // the document's PDF for the editor: the page image until its strokes land. Asked again (a new
-  // address, past the browser's copy) once pages were added or removed.
-  const pdfTask = useRef(null);
+  // address, past the browser's copy) once pages were added or removed; the one before it still shows
+  // the pages meanwhile, so it goes only when the new one is here.
+  const pdfTasks = useRef([]);
   const pdfAsk = useRef(0);
   const loadPdf = () => {
-    const old = pdfTask.current;
     const url = pdfAsk.current++ ? `${downloadUrl}?v=${Date.now()}` : pdfUrl;
-    pdfTask.current = pdfjs.getDocument({ url, ...options });
-    if (old) old.destroy().catch(() => {});
-    pdfTask.current.promise.catch(() => {});
-    return pdfTask.current.promise;
+    const task = openPdf(pdfjs, url, { worker: options.worker });
+    const drop = (t) => { t.destroy().catch(() => {}); };
+    // one asked for but not here yet is out of date: only the newest that landed stays, and this one
+    pdfTasks.current = pdfTasks.current.filter((t) => t.landed || drop(t));
+    const older = pdfTasks.current;
+    pdfTasks.current = [...older, { landed: false, destroy: task.destroy }];
+    const me = pdfTasks.current[older.length];
+    task.promise.then(() => {
+      me.landed = true;
+      if (!pdfTasks.current.includes(me)) return;
+      pdfTasks.current.filter((t) => t !== me && t.landed).forEach(drop);
+      pdfTasks.current = pdfTasks.current.filter((t) => t === me || !t.landed);
+    }, () => {});
+    return task.promise;
   };
   // one page of a PDF without its strokes, under the live ink
   const baseTasks = useRef([]);
@@ -306,7 +317,7 @@ export default function FileViewer({ file, onSelect }) {
   const onEditorReady = (ed) => {
     if (!ed) for (const t of baseTasks.current.splice(0)) t.destroy().catch(() => {});
     editor.current = ed;
-    if (!ed && pdfTask.current) { pdfTask.current.destroy().catch(() => {}); pdfTask.current = null; pdfAsk.current = 0; }
+    if (!ed) { for (const t of pdfTasks.current.splice(0)) t.destroy().catch(() => {}); pdfAsk.current = 0; }
   };
   const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage };
   const toFolder = () => onSelect(file.from || file.parent);
