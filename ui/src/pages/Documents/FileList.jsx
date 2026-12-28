@@ -33,7 +33,7 @@ const seriesText = (nodes) => {
   return `${nodes.length} files${unread ? `, ${unread} unread` : ""}`;
 };
 
-export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, onSelectSeries, scopeOf, openSeries, onOpenSeries, allSelected, onSelectAll, onMove, canDrop, noteOf }) {
+export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, onSelectSeries, folderId, openSeries, onOpenSeries, allSelected, onSelectAll, onMove, canDrop, noteOf }) {
   // drag and drop: any row drags (with the selection when it is part of it); folders take drops
   const [dropId, setDropId] = useState(null);
   const dragProps = (node) => {
@@ -180,7 +180,7 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
     [selectedIds, onSelectItem, onSelectSeries, allSelected, onSelectAll, noteOf]
   );
 
-  const rows = useMemo(() => foldSeries(files || [], scopeOf), [files]);
+  const rows = useMemo(() => foldSeries(files || [], folderId), [files, folderId]);
   const table = useReactTable({
     data: rows,
     columns,

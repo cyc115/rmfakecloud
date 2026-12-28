@@ -26,7 +26,7 @@ const pdf = (n) => {
   const kids = Array.from({ length: n }, (_, i) => `${i + 3} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj`);
   return Buffer.from(`%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[${kids.map((_, i) => `${i + 3} 0 R`).join(" ")}]/Count ${n}>>endobj\n${kids.join("\n")}\ntrailer<</Root 1 0 R>>\n%%EOF\n`);
 };
-const FILES = ["Week of 2026-12-21", "Week of 2026-12-14", "Rogue-Model Breakout — Executive Summary", "Week 49 notes", "北京折叠"];
+const FILES = ["Week of 2026-12-21", "Weekly review", "Rogue-Model Breakout — Executive Summary", "Week 49 notes", "北京折叠"];
 
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
@@ -466,6 +466,7 @@ async function seriesCase(s) {
   await box.click();
   await button(s, "Trash").click();
   await undoBar(s).waitFor();
+  await series.waitFor({ state: "detached" });
   ok(await has(s, ...days.map((d) => `trash:/Digest ${d}`)) && (await names(s)).length === 1, "Trash takes all five");
   await button(s, "Undo").click();
   await series.waitFor();
@@ -488,13 +489,25 @@ async function seriesCase(s) {
   await page.waitForTimeout(1300); // the reload after a file
   await series.click();
 
+  // the size column is in line inside a series
+  await series.click();
+  const lefts = await page.locator(".filelist-item .filelist-col-metadata").evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)));
+  ok(new Set(lefts).size === 1, `sizes in one line: ${[...new Set(lefts)]}`);
+  await series.click();
+
+  // one issue moved on to Read (as the rule does with finished ones): the folder keeps the rest, a filter folds them all
+  await srv.call("POST", "/documents/move", { ids: [id("/Reports/To Read/Digest 2026-12-07")], parentId: id("/Reports/Read") });
+
   // save a filter of Reports
   const chips = page.getByTestId("filter-bar"), saved = page.getByTestId("saved-filters");
   await page.goto(`${srv.base}/documents/${srv.reports}`);
   ok(await saved.count() === 0, "nothing saved: no row for it");
   await chips.getByRole("button", { name: "Unread" }).click();
   await chips.getByRole("button", { name: "#market" }).click();
-  ok(/Digest/.test((await names(s)).join()) && /in To Read|files/.test(await series.innerText()), "a filtered list folds too");
+  ok(/Digest/.test((await names(s)).join()) && /^Digest\s+3 files/.test(await series.innerText()), `a filtered list folds across subfolders: ${(await series.innerText()).replace(/\n/g, " ")}`);
+  await series.click();
+  ok(/in Read/.test(await row(s, "Digest 2026-12-07").innerText()), "and says where each file is");
+  await series.click();
   await button(s, "Save filter").click();
   ok(await sheet(s).getByLabel("Filter name").inputValue() === "Unread #market", "a name is proposed");
   await sheet(s).getByLabel("Filter name").fill("Markets to read 市场");

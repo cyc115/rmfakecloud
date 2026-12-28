@@ -174,7 +174,7 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
         selectedIds={selectedIds}
         onSelectItem={handleSelectItem}
         onSelectSeries={handleSelectSeries}
-        scopeOf={(node) => index.get(node.id)?.parentId}
+        folderId={folder.id}
         openSeries={openSeries}
         onOpenSeries={onOpenSeries}
         allSelected={all}

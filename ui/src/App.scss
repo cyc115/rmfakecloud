@@ -300,8 +300,11 @@ code {
   small { grid-column: 1 / -1; color: #adb5bd; }
 }
 .filelist .filelist-item.in-series {
-  margin-left: 20px;
-  border-left: 2px solid #495057;
+  position: relative;
+  // shifted, not narrower: the size and date stay in line with the other rows
+  .filelist-col-select, .filelist-col-icon, .filelist-col-name { position: relative; left: 20px; }
+  .filelist-col-name > * { margin-right: 24px; }
+  &::before { content: ""; position: absolute; left: 18px; top: 0; bottom: 0; width: 2px; background-color: #495057; }
 }
 
 // Under a file's name: reading progress and tags

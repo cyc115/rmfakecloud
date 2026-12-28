@@ -4,7 +4,7 @@ const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|jul
 const VARYING = new RegExp(`\\b${MONTH}\\.?\\s+(?=\\d)|\\d+(?:\\s?${MONTH}\\b\\.?)?`, "gi");
 
 // MIN_SERIES documents before they fold
-export const MIN_SERIES = 3;
+export const MIN_SERIES = 2;
 
 // seriesOf the series a name belongs to: {key, label}, or null when the name has nothing that varies.
 // label: the name up to where it varies, or all of its words when it starts there
@@ -19,16 +19,17 @@ export function seriesOf(fullName) {
   return label ? { key, label } : null;
 }
 
-// foldSeries the rows of a list: documents of one series (in one folder) become a node
+// foldSeries the rows of a list: documents of one series become a node
 // {id, series: true, data: {name, size, lastModified}, children}; the rest stays as it is.
-// scopeOf: node -> its folder
-export function foldSeries(nodes, scopeOf) {
+// A filtered list has files of subfolders too, and folds a series across them.
+// folderId: the folder shown, part of the row's id
+export function foldSeries(nodes, folderId) {
   const groups = new Map();
   const keyOf = new Map();
   for (const n of nodes) {
     const s = n.isLeaf && seriesOf(n.data.name);
     if (!s) continue;
-    const id = `series:${scopeOf(n)}:${s.key}`;
+    const id = `series:${folderId}:${s.key}`;
     keyOf.set(n.id, id);
     if (!groups.has(id)) groups.set(id, { label: s.label, children: [] });
     groups.get(id).children.push(n);
