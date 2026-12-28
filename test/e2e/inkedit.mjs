@@ -123,6 +123,7 @@ function mockApi(page, log, ctl) {
   const ink = SHAPES.map((sh, i) => ({ hash: i ? null : "a".repeat(64),
     strokes: i ? [] : [{ id: "1:10", by: "tablet", box: [inkX(sh, BAKED.x0), BAKED.y * U - 4, 150 * U, 8],
       seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: [inkX(sh, BAKED.x0), BAKED.y * U, inkX(sh, BAKED.x1), BAKED.y * U] }] }] }));
+  let strokeSeq = 0;
   const before = {}, fresh = () => crypto.randomBytes(32).toString("hex");
   ctl.ink = ink; ctl.bases = []; ctl.asked = [];
   function pdfInk(route, req, p, json) {
@@ -147,7 +148,7 @@ function mockApi(page, log, ctl) {
     before[++editId] = pg.strokes;
     pg.strokes = [...pg.strokes.filter((k) => !(body.erase || []).includes(k.id)), ...(body.add || []).map((a) => {
       const xy = a.p.filter((_, i) => i % 3 < 2), xs = xy.filter((_, i) => !(i % 2)), ys = xy.filter((_, i) => i % 2);
-      return { id: "2:" + ++seq, by: "web", box: [Math.min(...xs), Math.min(...ys) - 4, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys) + 8],
+      return { id: "2:" + ++strokeSeq, by: "web", box: [Math.min(...xs), Math.min(...ys) - 4, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys) + 8],
         seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: xy }] };
     })];
     pg.hash = fresh();
