@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
+import Button from "react-bootstrap/Button";
 import Spinner from "react-bootstrap/Spinner";
 import { toast } from "react-toastify";
 import apiservice from "../../services/api.service";
@@ -19,7 +20,9 @@ async function uploadFilesInBatches(files, uploadFolder, batchSize = 100) {
     } catch (e) {
       if (e.status === 409 && e.docId) {
         if (window.confirm(`${e.message}\n\nOverwrite?`)) {
-          await apiservice.deleteDocument(e.docId);
+          // the new file brings the same id: the old one has to be gone, not in the Trash
+          await apiservice.moveDocuments([e.docId], "trash");
+          await apiservice.purgeDocuments([e.docId]);
           await apiservice.upload(uploadFolder, batch);
           uploadedCount += batchSize;
           continue;
@@ -73,14 +76,23 @@ export default function StyledDropzone({filesUploaded, uploadFolder}) {
             ${isDragReject ? styles.uploadReject : ""}`;
   }, [isDragActive, isDragReject, isDragAccept]);
 
-  const hint = isMobile
-    ? "Tap to select files to upload"
-    : "Drag 'n' drop some files here, or click to select files to upload";
+  if (isMobile) {
+    // phones have nothing to drop: a button in the toolbar, not a third of the screen
+    return (
+      <div {...getRootProps({ role: undefined, tabIndex: undefined })}>
+        <input {...getInputProps()} aria-label="Upload files" />
+        <Button size="sm" variant="outline-secondary" disabled={uploading}>
+          {uploading ? <Spinner animation="border" size="sm" /> : "Upload"}
+        </Button>
+      </div>
+    );
+  }
+
   if (!uploading) {
     return (
       <div {...getRootProps({ className })}>
         <input {...getInputProps()} />
-        <p>{hint}</p>
+        <p>Drag &apos;n&apos; drop some files here, or click to select files to upload</p>
       </div>
     );
   } else {

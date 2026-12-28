@@ -261,6 +261,7 @@ func (app *ReactAppWrapper) listDocuments(c *gin.Context) {
 		c.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
+	app.addTrashedFrom(uid, tree)
 	c.JSON(http.StatusOK, tree)
 }
 func (app *ReactAppWrapper) getDocument(c *gin.Context) {
@@ -324,11 +325,13 @@ func (app *ReactAppWrapper) updateDocument(c *gin.Context) {
 	backend := app.getBackend(c)
 	uid := userID(c)
 	log.Info(uiLogger, ui10, "updatedoc")
+	before := app.parentsOf(backend, uid, []string{upd.DocumentID})
 	err := backend.UpdateDocument(uid, upd.DocumentID, upd.Name, upd.ParentID)
 	if err != nil {
 		badReq(c, err.Error())
 		return
 	}
+	app.recordTrashed(uid, before, upd.ParentID)
 	backend.Sync(uid) // the tablet picks the move up now, not at its next own sync
 
 	c.Status(http.StatusOK)
@@ -336,24 +339,13 @@ func (app *ReactAppWrapper) updateDocument(c *gin.Context) {
 func (app *ReactAppWrapper) deleteDocument(c *gin.Context) {
 	uid := userID(c)
 	docid := c.Param("docid")
-	backend := app.getBackend(c)
-
-	if viaAPIToken(c) {
-		// agents never remove outright: the Trash, restorable from the tablet
-		if err := backend.UpdateDocument(uid, docid, "", trashParent); err != nil {
-			badReq(c, err.Error())
-			return
-		}
-		backend.Sync(uid)
-		c.JSON(http.StatusOK, gin.H{"trashed": docid})
+	// never outright, for agents and the web alike: the Trash, restorable here
+	// and on the tablet. Deleting for good is POST documents/purge.
+	if err := app.moveDocs(c, uid, []string{docid}, trashParent); err != nil {
+		badReq(c, err.Error())
 		return
 	}
-
-	err := backend.DeleteDocument(uid, docid)
-	if err != nil {
-		badReq(c, err.Error())
-	}
-	c.Status(http.StatusOK)
+	c.JSON(http.StatusOK, gin.H{"trashed": docid})
 }
 
 func (app *ReactAppWrapper) createFolder(c *gin.Context) {
@@ -364,6 +356,9 @@ func (app *ReactAppWrapper) createFolder(c *gin.Context) {
 		return
 	}
 	uid := userID(c)
+	if upd.ParentID == "root" { // the web UI's id of My files; the tree's is ""
+		upd.ParentID = ""
+	}
 
 	backend := app.getBackend(c)
 

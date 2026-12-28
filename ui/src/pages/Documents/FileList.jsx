@@ -8,7 +8,8 @@ import {
 } from "@tanstack/react-table";
 import FileIcon from "./FileIcon";
 import moment from "moment";
-import { MOVE_TYPE, canDrop, dragIds, movedIds } from "./move";
+import { MOVE_TYPE, dragIds, movedIds } from "./move";
+import { itemsText } from "./fileOps";
 
 // optional: load user-specific locale from config
 // moment.locale(locale); // eg. 'de' or 'fr'
@@ -21,7 +22,7 @@ function formatBytes(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-export default function FileListViewer({ listStyle, files, onSelect, counter, selectedIds = [], onSelectItem, onMove, findNode }) {
+export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, allSelected, onSelectAll, onMove, canDrop, fromName }) {
   // drag and drop: any row drags (with the selection when it is part of it); folders take drops
   const [dropId, setDropId] = useState(null);
   const dragProps = (node) => {
@@ -50,7 +51,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
         if (!ids) return;
         e.preventDefault();
         e.stopPropagation();
-        if (canDrop(node, ids, findNode)) onMove(ids, node);
+        if (canDrop(node, ids)) onMove(ids, node);
       },
     };
   };
@@ -70,23 +71,29 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
     () => [
       {
         id: 'select',
-        header: ({ table }) => (
-          <input
-            type="checkbox"
-            checked={table.getIsAllRowsSelected()}
-            indeterminate={table.getIsSomeRowsSelected()}
-            onChange={table.getToggleAllRowsSelectedHandler()}
-            onClick={(e) => e.stopPropagation()}
-          />
+        header: () => (
+          // the label is the tap target: the box alone is too small for a finger
+          <label className="filelist-tick">
+            <input
+              type="checkbox"
+              aria-label="Select all"
+              checked={!!allSelected}
+              ref={(el) => { if (el) el.indeterminate = selectedIds.length > 0 && !allSelected; }}
+              onChange={onSelectAll}
+              className="filelist-checkbox"
+            />
+          </label>
         ),
         cell: ({ row }) => (
-          <input
-            type="checkbox"
-            checked={selectedIds.includes(row.original.id)}
-            onChange={() => onSelectItem && onSelectItem(row.original.id)}
-            onClick={(e) => e.stopPropagation()}
-            className="filelist-checkbox"
-          />
+          <label className="filelist-tick" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="checkbox"
+              aria-label={`Select ${row.original.data.name}`}
+              checked={selectedIds.includes(row.original.id)}
+              onChange={() => onSelectItem && onSelectItem(row.original.id)}
+              className="filelist-checkbox"
+            />
+          </label>
         ),
         enableSorting: false,
         size: 40,
@@ -105,6 +112,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
         cell: ({ row }) => (
           <div className={isFolderClassName(row.original)}>
             {row.original.data.name}
+            {fromName && fromName(row.original.data) && <small className="filelist-from">from {fromName(row.original.data)}</small>}
           </div>
         ),
         sortingFn: (rowA, rowB) => {
@@ -117,7 +125,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
         accessorFn: (row) => row.isLeaf ? row.data.size : row.children?.length || 0,
         cell: ({ row }) => (
           <div className="filelist-metadata">
-            {!row.original.isLeaf && <span>{row.original.children?.length || "empty"}</span>}
+            {!row.original.isLeaf && <span>{row.original.children?.length ? itemsText(row.original.children.length) : "empty"}</span>}
             {row.original.isLeaf && <span>{formatBytes(row.original.data.size)}</span>}
           </div>
         ),
@@ -145,7 +153,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
         sortDescFirst: true, // Default to newest first for this column
       },
     ],
-    [selectedIds, onSelectItem]
+    [selectedIds, onSelectItem, allSelected, onSelectAll, fromName]
   );
 
   const table = useReactTable({
@@ -168,6 +176,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
     <div className={"filegrid-folder-item" + dropClass(file)} key={file.id} {...dragProps(file)}>
       <input
         type="checkbox"
+        aria-label={`Select ${file.data.name}`}
         checked={selectedIds.includes(file.id)}
         onClick={e => e.stopPropagation()}
         onChange={() => onSelectItem && onSelectItem(file.id)}
@@ -184,6 +193,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
     <div className="filegrid-file-item" key={file.id} {...dragProps(file)}>
       <input
         type="checkbox"
+        aria-label={`Select ${file.data.name}`}
         checked={selectedIds.includes(file.id)}
         onClick={e => e.stopPropagation()}
         onChange={() => onSelectItem && onSelectItem(file.id)}
@@ -242,7 +252,7 @@ export default function FileListViewer({ listStyle, files, onSelect, counter, se
               {table.getRowModel().rows.map(row => (
                 <div
                   key={row.id}
-                  className={"filelist-item p-2" + dropClass(row.original)}
+                  className={"filelist-item p-2" + (selectedIds.includes(row.original.id) ? " ticked" : "") + dropClass(row.original)}
                   onClick={() => onClickItem(row.original)}
                   {...dragProps(row.original)}
                 >

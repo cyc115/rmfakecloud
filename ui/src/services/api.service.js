@@ -143,12 +143,36 @@ class ApiServices {
     });
   }
 
-  deleteDocument(id) {
-    return fetch(`${constants.ROOT_URL}/documents/${id}`, {
-      method: "DELETE",
+  // a documents call with a JSON body; rejects with the server's own words
+  documentsCall(method, path, body) {
+    return fetch(`${constants.ROOT_URL}/documents${path}`, {
+      method,
       headers: this.header(),
-    }).then((r) => handleError(r));
+      body: JSON.stringify(body),
+    }).then(async (r) => {
+      if (r.ok) return r.json().catch(() => null);
+      if (r.status === 401) handleError(r);
+      const d = await r.json().catch(() => null);
+      throw new Error((d && d.error) || r.statusText || `HTTP ${r.status}`);
+    });
   }
+  // move documents and folders, all or none: parentId "" = My Files, "trash" = Trash
+  moveDocuments(ids, parentId) {
+    return this.documentsCall("POST", "/move", { ids, parentId });
+  }
+  // delete items of the Trash for good
+  purgeDocuments(ids) {
+    return this.documentsCall("POST", "/purge", { ids });
+  }
+  // document tags of several documents, after adding and removing: {docs: {id: [tags]}, failed: {id: why}}
+  tagDocuments(ids, { add = [], remove = [] } = {}) {
+    return this.documentsCall("POST", "/tags", { ids, add, remove });
+  }
+  // rename in place: the server sets name and parent together, so the parent goes along
+  renameDocument(id, name, parentId) {
+    return this.documentsCall("PUT", "", { documentId: id, name, parentId });
+  }
+
   download(id, exportType) {
     let url = `${constants.ROOT_URL}/documents/${id}`;
     if (exportType) url += `?type=${exportType}`;
@@ -169,19 +193,6 @@ class ApiServices {
         return Promise.reject(r.status);
       }
       return r.json();
-    });
-  }
-
-  // move a document or folder: parentId "" = My Files, "trash" = Trash; the name is kept
-  moveDocument(id, parentId) {
-    return fetch(`${constants.ROOT_URL}/documents`, {
-      method: "PUT",
-      headers: this.header(),
-      body: JSON.stringify({ documentId: id, parentId, name: "" }),
-    }).then((r) => {
-      if (!r.ok) {
-        return r.text().then((t) => { throw new Error(t || r.statusText); });
-      }
     });
   }
 

@@ -1,11 +1,11 @@
 import { Tree } from 'react-arborist';
 import { useMemo, useState } from 'react';
 import FileIcon from './FileIcon';
-import { MOVE_TYPE, canDrop, movedIds } from './move';
+import { MOVE_TYPE, movedIds } from './move';
 
 import styles from "./Documents.module.scss"
 
-const DocumentTree = ({ selection, onSelect, treeRef, term, entries, height = 700, onMove, findNode }) => {
+const DocumentTree = ({ selection, onSelect, treeRef, term, entries, height = 700, onMove, canDrop }) => {
   // react-arborist's react-dnd backend listens on window by default and cancels every native drag
   // it did not start (the file list's moves). The tree's own drag and drop is off, so it gets a
   // detached element that never sees an event.
@@ -31,7 +31,7 @@ const DocumentTree = ({ selection, onSelect, treeRef, term, entries, height = 70
       const ids = movedIds(e);
       if (!ids) return;
       e.preventDefault();
-      if (canDrop(node, ids, findNode)) onMove(ids, node);
+      if (canDrop(node, ids)) onMove(ids, node);
     };
     return (
       <div

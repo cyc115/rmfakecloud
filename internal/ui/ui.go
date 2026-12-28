@@ -29,7 +29,10 @@ type backend interface {
 	CreateDocument(uid, name, parent string, stream io.Reader) (doc *storage.Document, err error)
 	CreateFolder(uid, name, parent string) (doc *storage.Document, err error)
 	UpdateDocument(uid, docID, name, parent string) (err error)
-	DeleteDocument(uid, docID string) (err error)
+	// MoveDocuments moves items into parent ("" = My files, "trash"), names kept
+	MoveDocuments(uid string, docIDs []string, parent string) error
+	// PurgeDocuments deletes items of the Trash for good
+	PurgeDocuments(uid string, docIDs []string) error
 	Sync(uid string)
 }
 type codeGenerator interface {
@@ -51,7 +54,8 @@ type blobHandler interface {
 	BlobStorage(uid string) *storefs.LocalBlobStorage
 	CreateBlobDocument(uid, name, parent string, reader io.Reader) (doc *storage.Document, err error)
 	UpdateBlobDocument(uid, docID, name, parent string) (err error)
-	DeleteBlobDocument(uid, docID string) (err error)
+	MoveBlobDocuments(uid string, docIDs []string, parent string) error
+	PurgeBlobDocuments(uid string, docIDs []string) error
 	CreateBlobFolder(uid, name, parent string) (doc *storage.Document, err error)
 	Export(uid, docid string) (io.ReadCloser, error)
 	ExportRmDoc(uid, docid string) (io.ReadCloser, error)

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"io"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/ddvk/rmfakecloud/internal/common"
 	"github.com/ddvk/rmfakecloud/internal/messages"
 	"github.com/ddvk/rmfakecloud/internal/storage"
+	"github.com/ddvk/rmfakecloud/internal/storage/fs"
 	"github.com/ddvk/rmfakecloud/internal/ui/viewmodel"
 	log "github.com/sirupsen/logrus"
 )
@@ -95,7 +97,9 @@ func (d *backend10) UpdateDocument(uid, docID, name, parent string) (err error) 
 	if err != nil {
 		return err
 	}
-	metadata.VissibleName = name
+	if name != "" {
+		metadata.VissibleName = name
+	}
 	metadata.Parent = parent
 	metadata.Version++
 
@@ -116,7 +120,35 @@ func (d *backend10) UpdateDocument(uid, docID, name, parent string) (err error) 
 	return nil
 
 }
-func (d *backend10) DeleteDocument(uid, docID string) (err error) {
+
+func (d *backend10) MoveDocuments(uid string, docIDs []string, parent string) error {
+	for _, id := range docIDs {
+		if err := d.UpdateDocument(uid, id, "", parent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *backend10) PurgeDocuments(uid string, docIDs []string) error {
+	for _, id := range docIDs {
+		metadata, err := d.documentHandler.GetMetadata(uid, id)
+		if err != nil {
+			return err
+		}
+		if metadata.Parent != trashParent {
+			return fmt.Errorf("%w: %s", fs.ErrNotInTrash, id)
+		}
+	}
+	for _, id := range docIDs {
+		if err := d.deleteDocument(uid, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *backend10) deleteDocument(uid, docID string) (err error) {
 	err = d.documentHandler.RemoveDocument(uid, docID)
 	if err != nil {
 		return err

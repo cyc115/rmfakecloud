@@ -55,8 +55,12 @@ func (b *backend15) CreateFolder(uid, name, parent string) (doc *storage.Documen
 	return b.blobHandler.CreateBlobFolder(uid, name, parent)
 }
 
-func (b *backend15) DeleteDocument(uid, docID string) (err error) {
-	return b.blobHandler.DeleteBlobDocument(uid, docID)
+func (b *backend15) MoveDocuments(uid string, docIDs []string, parent string) error {
+	return b.blobHandler.MoveBlobDocuments(uid, docIDs, parent)
+}
+
+func (b *backend15) PurgeDocuments(uid string, docIDs []string) error {
+	return b.blobHandler.PurgeBlobDocuments(uid, docIDs)
 }
 
 func (b *backend15) Sync(uid string) {

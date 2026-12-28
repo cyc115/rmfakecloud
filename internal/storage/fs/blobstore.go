@@ -168,31 +168,122 @@ func (fs *FileSystemStorage) UpdateBlobDocument(uid, docID, name, parent string)
 	log.Info("updateBlobDocument: ", docID, "new name:", name)
 	blobStorage := fs.BlobStorage(uid)
 
-	err = updateTree(tree, blobStorage, func(t *models.HashTree) error {
-		hashDoc, err := t.FindDoc(docID)
-		if err != nil {
-			return err
-		}
-		log.Info("updateBlobDocument: ", hashDoc.DocumentName)
+	return updateTree(tree, blobStorage, func(t *models.HashTree) error {
 		if err := checkParent(t, docID, parent); err != nil {
 			return err
 		}
-
-		if name != "" {
-			hashDoc.DocumentName = name
-		}
-		hashDoc.Parent = parent
-		hashDoc.Version++
-
-		metadataHash, metadataReader, err := hashDoc.MetadataReader()
-		if err != nil {
-			return err
-		}
-
-		return CommitDocMetadata(t, hashDoc, blobStorage, metadataHash, metadataReader)
+		return setNameAndParent(t, blobStorage, docID, name, parent)
 	})
+}
 
+// setNameAndParent writes docID's new parent and, when not empty, its new name
+// into the tree. The caller checked the parent.
+func setNameAndParent(t *models.HashTree, blobStorage *LocalBlobStorage, docID, name, parent string) error {
+	hashDoc, err := t.FindDoc(docID)
+	if err != nil {
+		return err
+	}
+	log.Info("updateBlobDocument: ", hashDoc.DocumentName)
+	if name != "" {
+		hashDoc.DocumentName = name
+	}
+	hashDoc.Parent = parent
+	hashDoc.Version++
+
+	metadataHash, metadataReader, err := hashDoc.MetadataReader()
+	if err != nil {
+		return err
+	}
+	return CommitDocMetadata(t, hashDoc, blobStorage, metadataHash, metadataReader)
+}
+
+// errNothingToDo ends updateTree without writing a new root
+var errNothingToDo = errors.New("nothing to do")
+
+// MoveBlobDocuments moves documents and folders into parent ("" = the root,
+// "trash" = the Trash) in one commit: all of them, or none when one cannot go
+// there. Items already in parent are left alone.
+func (fs *FileSystemStorage) MoveBlobDocuments(uid string, docIDs []string, parent string) error {
+	tree, err := fs.GetCachedTree(uid)
+	if err != nil {
+		return err
+	}
+	blobStorage := fs.BlobStorage(uid)
+	err = updateTree(tree, blobStorage, func(t *models.HashTree) error {
+		move := make([]string, 0, len(docIDs))
+		for _, id := range docIDs {
+			d, err := t.FindDoc(id)
+			if err != nil {
+				return err
+			}
+			if err := checkParent(t, id, parent); err != nil {
+				return err
+			}
+			if d.Parent != parent {
+				move = append(move, id)
+			}
+		}
+		if len(move) == 0 {
+			return errNothingToDo
+		}
+		for _, id := range move {
+			if err := setNameAndParent(t, blobStorage, id, "", parent); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errNothingToDo) {
+		return nil
+	}
 	return err
+}
+
+// ErrNotInTrash only what is in the Trash can be deleted for good
+var ErrNotInTrash = errors.New("not in the Trash")
+
+// PurgeBlobDocuments removes items of the Trash from the tree for good, a
+// folder with everything inside it, in one commit: all of them, or none when
+// one is not in the Trash. The blobs stay on disk, unreferenced.
+func (fs *FileSystemStorage) PurgeBlobDocuments(uid string, docIDs []string) error {
+	tree, err := fs.GetCachedTree(uid)
+	if err != nil {
+		return err
+	}
+	return updateTree(tree, fs.BlobStorage(uid), func(t *models.HashTree) error {
+		parents := make(map[string]string, len(t.Docs))
+		for _, d := range t.Docs {
+			parents[d.EntryName] = d.Parent
+		}
+		// under id is one of the ids or inside one of them
+		under := func(id string, ids map[string]bool) bool {
+			for seen := map[string]bool{}; id != "" && !seen[id]; id = parents[id] {
+				if ids[id] {
+					return true
+				}
+				seen[id] = true
+			}
+			return false
+		}
+		trash, chosen := map[string]bool{trashParent: true}, map[string]bool{}
+		for _, id := range docIDs {
+			if _, ok := parents[id]; !ok {
+				return fmt.Errorf("%s not found", id)
+			}
+			if !under(id, trash) {
+				return fmt.Errorf("%w: %s", ErrNotInTrash, id)
+			}
+			chosen[id] = true
+		}
+		for id := range parents {
+			if under(id, chosen) {
+				if err := t.Remove(id); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // ErrBadParent the new parent is not the root, the trash or a folder outside
@@ -255,20 +346,6 @@ func CommitDocMetadata(t *models.HashTree, hashDoc *models.HashDoc, blobStorage 
 
 	t.Rehash()
 	return nil
-}
-
-// DeleteBlobDocument deletes blob document
-func (fs *FileSystemStorage) DeleteBlobDocument(uid, docID string) (err error) {
-	tree, err := fs.GetCachedTree(uid)
-	if err != nil {
-		return nil
-	}
-
-	blobStorage := fs.BlobStorage(uid)
-
-	return updateTree(tree, blobStorage, func(t *models.HashTree) error {
-		return tree.Remove(docID)
-	})
 }
 
 // CreateBlobFolder creates a new folder

@@ -142,6 +142,9 @@ func (app *ReactAppWrapper) registerDocumentRoutes(g *gin.RouterGroup) {
 	g.POST("documents/upload", app.createDocument)
 	g.DELETE("documents/:docid", app.deleteDocument)
 	g.PUT("documents", app.updateDocument) //move, rename
+	g.POST("documents/move", app.moveDocuments)
+	g.POST("documents/purge", app.purgeDocuments)
+	g.POST("documents/tags", app.editTagsOfDocuments)
 	g.POST("folders", app.createFolder)
 	g.GET("documents/:docid/tags", app.getDocumentTags)
 	g.POST("documents/:docid/tags", app.editDocumentTags)
@@ -157,6 +160,19 @@ type editTagsReq struct {
 	Remove []string `json:"remove"`
 }
 
+// cleanTags the tags trimmed; false when one is blank
+func cleanTags(tags []string) ([]string, bool) {
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		t = strings.TrimSpace(t)
+		if autoorganize.NormalizeTag(t) == "" {
+			return nil, false
+		}
+		out = append(out, t)
+	}
+	return out, true
+}
+
 // editDocumentTags POST documents/:docid/tags: add and remove document or
 // page tags by hand; answers with the document's tags as GET does
 func (app *ReactAppWrapper) editDocumentTags(c *gin.Context) {
@@ -165,19 +181,8 @@ func (app *ReactAppWrapper) editDocumentTags(c *gin.Context) {
 		badReq(c, "body must be {page_id?, add: [..], remove: [..]}")
 		return
 	}
-	clean := func(tags []string) ([]string, bool) {
-		out := make([]string, 0, len(tags))
-		for _, t := range tags {
-			t = strings.TrimSpace(t)
-			if autoorganize.NormalizeTag(t) == "" {
-				return nil, false
-			}
-			out = append(out, t)
-		}
-		return out, true
-	}
-	add, ok1 := clean(req.Add)
-	remove, ok2 := clean(req.Remove)
+	add, ok1 := cleanTags(req.Add)
+	remove, ok2 := cleanTags(req.Remove)
 	if !ok1 || !ok2 {
 		badReq(c, "a tag cannot be blank")
 		return

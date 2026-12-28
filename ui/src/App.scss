@@ -25,7 +25,7 @@
         --bs-btn-border-color: #{$foreground2};
 
         --bs-btn-hover-bg: #{$action};
-        --bs-btn-hover-color: #{$foreground2};
+        --bs-btn-hover-color: #{$background2};
         --bs-btn-hover-border-color: #{$action};
 
         --bs-btn-active-bg: #{$action};
@@ -226,9 +226,6 @@ code {
       padding:  0 0.5em;
     }
 
-    .filelist-checkbox {
-      margin-right: 0.8em;
-    }
   }
 
   // Name column takes the leftover width; long names wrap rather than push
@@ -243,7 +240,16 @@ code {
       display: none !important;
     }
 
-    .filelist-col-select,
+    .filelist-col-select {
+      width: 40px !important;
+      flex: none;
+    }
+
+    // the name gets the room; its size, two short words at most
+    .filelist-col-metadata {
+      flex: 0 0 88px !important;
+    }
+
     .filelist-col-icon {
       width: 28px !important;
       flex: none;
@@ -252,6 +258,237 @@ code {
     .filelist-header {
       padding: 0.5em;
     }
+  }
+}
+
+// The tick box with a finger-sized area around it.
+.filelist .filelist-tick {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
+}
+.filelist-checkbox {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: $select;
+  cursor: pointer;
+}
+.filelist .filelist-item.ticked { background-color: $select-row; }
+.filelist-from {
+  display: block;
+  color: $foreground2;
+  font-weight: normal;
+}
+
+// The bar above the files: the folder's buttons, or what is selected. Both are
+// equally high, so ticking a file does not move the rows under the finger.
+.file-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 0 8px;
+  background-color: $background1;
+  border-bottom: 2px solid $foreground1;
+
+  &.selection {
+    background-color: $select-bar;
+    border-bottom-color: $select-bar;
+    color: #fff;
+
+    strong { margin-right: auto; white-space: nowrap; }
+    .cancel {
+      align-self: stretch;
+      padding: 0 8px;
+      border: 0;
+      background: none;
+      color: inherit;
+    }
+  }
+}
+
+.file-actions {
+  display: flex;
+  gap: 4px;
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: #fff;
+
+    &:hover { background-color: rgba(255, 255, 255, .16); }
+    &.danger { color: #ffb3ae; }
+    &:disabled { background: none !important; color: inherit !important; opacity: .45 !important; }
+  }
+}
+
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1030;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 4px 6px 4px 18px;
+  border-radius: 12px;
+  background-color: $foreground1;
+  color: $background1;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .6);
+
+  span { overflow-wrap: anywhere; }
+  button {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: #2b4a94;
+    font-weight: 700;
+    &:hover { background-color: rgba(0, 0, 0, .08); }
+  }
+}
+
+.file-sheet {
+  .modal-content { background-color: #2b3035; }
+  .modal-title { font-size: 1.15rem; overflow-wrap: anywhere; }
+  .modal-header, .modal-footer { border: 0; }
+  .modal-footer .btn { min-height: 44px; }
+
+  .file-sheet-folders {
+    height: 320px;
+    max-height: 45vh;
+    margin: 12px 0 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+
+    button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 44px;
+      padding-right: 12px;
+      border: 0;
+      border-radius: 8px;
+      background: none;
+      color: $foreground1;
+      text-align: left;
+
+      svg { flex: none; }
+      span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      &:hover { background-color: rgba(255, 255, 255, .1); }
+      &[aria-selected="true"] { background-color: $select-bar; }
+      &:disabled { background: none !important; }
+    }
+  }
+  .file-sheet-none { padding: 12px; }
+  .file-sheet-new { display: flex; flex: 1 1 100%; gap: 8px; }
+  .file-sheet-error { margin: 12px 0 0; color: #ffb3ae; }
+  .file-sheet-label { display: block; margin: 12px 0 6px; color: $foreground2; font-size: .9rem; }
+  .modal-body > .file-sheet-label:first-child { margin-top: 0; }
+
+  .file-sheet-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+
+    span, .add {
+      display: inline-flex;
+      align-items: center;
+      min-height: 38px;
+      padding: 0 14px;
+      border: 1px solid transparent;
+      border-radius: 19px;
+      background-color: #495057;
+      color: #fff;
+    }
+    span { padding-right: 0; }
+    span.part { border: 1px dashed #adb5bd; background: none; }
+    span button {
+      min-width: 38px;
+      min-height: 36px;
+      border: 0;
+      border-radius: 19px;
+      background: none !important;
+      color: inherit;
+    }
+    .add { border-color: #8fb0ff; background: none; color: #bcd0ff; }
+  }
+  .file-sheet-warn {
+    margin-top: 14px;
+    padding: 12px;
+    border-radius: 10px;
+    background-color: #4a3b12;
+    color: #ffe3a1;
+    overflow-wrap: anywhere;
+  }
+}
+
+// iPad upright: the actions share a narrow column, so words only
+@media (max-width: 1099.98px) {
+  .file-toolbar .file-actions { gap: 0; button { padding: 8px; svg { display: none; } } }
+}
+
+@media (max-width: 767.98px) {
+  // above the action bar, never over it
+  body:has(.file-pane.selecting) .undo-bar { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+
+  .file-pane.selecting { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+
+  .file-actions {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1020;
+    padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid #495057;
+    background-color: #111417;
+
+    button {
+      flex: 1;
+      flex-direction: column;
+      gap: 4px;
+      min-height: 60px;
+      justify-content: center;
+      svg { width: 24px; height: 24px; }
+    }
+  }
+
+  // sheets come from the bottom, under the thumb
+  .file-sheet.modal-dialog {
+    align-items: flex-end;
+    min-height: 100%;
+    margin: 0;
+    max-width: none;
+
+    .modal-content {
+      max-height: 90%;
+      border-width: 1px 0 0;
+      border-radius: 20px 20px 0 0;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .modal-footer .btn { flex: 1; }
+    .file-sheet-new .btn { flex: none; }
   }
 }
 
