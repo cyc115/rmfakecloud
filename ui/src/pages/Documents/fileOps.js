@@ -100,6 +100,16 @@ export function docsUnder(node) {
   return (node?.children || []).flatMap((c) => (c.isLeaf ? [c] : docsUnder(c)));
 }
 
+// docItems the same for an entry of GET documents
+export function docItems(item) {
+  return (item?.children || []).flatMap((c) => (c.isFolder ? docItems(c) : [c]));
+}
+
+export const STATE_LABEL = { unread: "Unread", reading: "Reading", finished: "Finished" };
+export const sameFilter = (a, b) => a.status === b.status && [...a.tags].sort().join("\n") === [...b.tags].sort().join("\n");
+// filterText "Unread #security"
+export const filterText = ({ status, tags }) => [STATE_LABEL[status], ...tags.map((t) => `#${t}`)].filter(Boolean).join(" ");
+
 const STATES = ["unread", "reading", "finished"];
 // filterChoices what the documents can be filtered by: {total, statuses: [{status, count}],
 // tags: [{key, tag, count}]}. A count is what the list shows once it is tapped, on top of the

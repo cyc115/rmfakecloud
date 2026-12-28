@@ -5,7 +5,8 @@
 //   (ONLY=phone,mac for some cases; screenshots in OUT, default /tmp/filelist)
 // Phone: tick files, select all, Move (search, new folder), Tag (partial tags, rule warning), Rename, Trash + Undo,
 // Restore to the old folder or a picked one, Delete forever. Mac: the same bar in the toolbar, drag and drop with
-// Undo, grid. filter-*: progress and tags on the rows, the filter chips, back from a file. Every open control must be on screen, unobstructed and readable at rest and hovered.
+// Undo, grid. series-*: "Week of ..." as one row, unfolded, ticked, dragged; filters saved, opened, renamed, removed.
+// filter-*: progress and tags on the rows, the filter chips, back from a file. Every open control must be on screen, unobstructed and readable at rest and hovered.
 import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -25,7 +26,7 @@ const pdf = (n) => {
   const kids = Array.from({ length: n }, (_, i) => `${i + 3} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj`);
   return Buffer.from(`%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[${kids.map((_, i) => `${i + 3} 0 R`).join(" ")}]/Count ${n}>>endobj\n${kids.join("\n")}\ntrailer<</Root 1 0 R>>\n%%EOF\n`);
 };
-const FILES = ["Week of 2026-12-21", "Week of 2026-12-14", "Rogue-Model Breakout — Executive Summary", "Week of 2026-12-07", "北京折叠"];
+const FILES = ["Week of 2026-12-21", "Week of 2026-12-14", "Rogue-Model Breakout — Executive Summary", "Week 49 notes", "北京折叠"];
 
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
@@ -416,9 +417,10 @@ const bars = async (s) => {
   await s.page.touchscreen.tap(width / 2, height / 2);
   await s.page.getByTestId("reader-top").waitFor();
 };
+const closeReader = (s) => async () => { await bars(s); await s.page.getByLabel("Back to folder").click(); };
 const touch = (narrow) => (s) => {
   s.turnPage = async () => { await bars(s); await s.page.locator('[data-thumb="5"]').click(); await s.page.locator('[data-testid="mobile-reader"][data-page="5"]').waitFor(); };
-  s.close = async () => { await bars(s); await s.page.getByLabel("Back to folder").click(); };
+  s.close = closeReader(s);
   return filterCase(s, narrow);
 };
 cases["filter-phone"] = touch(true);
@@ -427,6 +429,120 @@ cases["filter-mac"] = (s) => {
   s.turnPage = () => s.page.getByLabel("Next page").click();
   s.close = () => s.page.locator(".breadcrumbs").getByRole("button", { name: "Reports", exact: true }).click();
   return filterCase(s, false);
+};
+async function seriesCase(s) {
+  const { page, ok, srv } = s;
+  const days = ["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"];
+  for (const d of days) await srv.upload(`Digest ${d}`, srv.toRead, pdf(2));
+  await srv.upload("Another report 2026-12-01", srv.toRead, pdf(1));
+  let lib = await srv.library();
+  const id = (p) => lib[p].id;
+  await srv.call("PUT", `/documents/${id("/Reports/To Read/Digest 2026-11-30")}/position`, { page: 2, pages: 2 });
+  await srv.call("POST", "/documents/tags", { ids: days.slice(1).map((d) => id(`/Reports/To Read/Digest ${d}`)), add: ["market"] });
+  const series = page.locator(".filelist-series"), state = () => series.getAttribute("aria-expanded");
+
+  await open(s, srv.toRead);
+  ok((await names(s)).sort().join() === "Another report 2026-12-01,Digest", `one row for five files: ${await names(s)}`);
+  ok(/5 files, 4 unread/.test(await series.innerText()), `it says how many: ${(await series.innerText()).replace(/\n/g, " ")}`);
+  await audit(s, "folded");
+  await series.click();
+  ok((await names(s)).length === 7 && await state() === "true", "a tap unfolds it");
+  const order = (await names(s)).filter((n) => /Digest \d/.test(n));
+  ok(order.join() === [...order].sort().reverse().join(), `newest first inside: ${order}`);
+  await audit(s, "unfolded");
+
+  // a box ticks one, the box of the row all; folded files stay ticked
+  await tick(s, "Digest 2026-12-07");
+  const box = page.getByLabel("Select all 5 of Digest");
+  ok(await box.evaluate((e) => e.indeterminate && !e.checked), "one ticked: the series box is half");
+  await box.click();
+  await page.getByText("5 selected").waitFor();
+  await series.click();
+  ok(await page.getByText("5 selected").isVisible() && await box.isChecked(), "folded, all five stay ticked");
+  await audit(s, "folded selected");
+  await box.click();
+  ok(await page.getByTestId("selection-bar").count() === 0, "again: none");
+  // the actions reach every file of the row
+  await box.click();
+  await button(s, "Trash").click();
+  await undoBar(s).waitFor();
+  ok(await has(s, ...days.map((d) => `trash:/Digest ${d}`)) && (await names(s)).length === 1, "Trash takes all five");
+  await button(s, "Undo").click();
+  await series.waitFor();
+  if (s.name === "series-mac") {
+    await series.dragTo(page.locator(".documents-tree").getByText("Books", { exact: true }));
+    await undoBar(s).waitFor();
+    ok(await has(s, ...days.map((d) => `/Books/Digest ${d}`)), "a drag moves the series");
+    await button(s, "Undo").click();
+    await series.waitFor();
+  }
+
+  // open a file of it, come back: still unfolded
+  await series.click();
+  await row(s, "Digest 2026-12-14").locator(".filelist-name").click();
+  await page.waitForURL(new RegExp(id("/Reports/To Read/Digest 2026-12-14")));
+  await page.locator("canvas").first().waitFor();
+  await s.close();
+  await row(s, "Digest 2026-12-14").waitFor();
+  ok(true, "back from a file: still unfolded");
+  await page.waitForTimeout(1300); // the reload after a file
+  await series.click();
+
+  // save a filter of Reports
+  const chips = page.getByTestId("filter-bar"), saved = page.getByTestId("saved-filters");
+  await page.goto(`${srv.base}/documents/${srv.reports}`);
+  ok(await saved.count() === 0, "nothing saved: no row for it");
+  await chips.getByRole("button", { name: "Unread" }).click();
+  await chips.getByRole("button", { name: "#market" }).click();
+  ok(/Digest/.test((await names(s)).join()) && /in To Read|files/.test(await series.innerText()), "a filtered list folds too");
+  await button(s, "Save filter").click();
+  ok(await sheet(s).getByLabel("Filter name").inputValue() === "Unread #market", "a name is proposed");
+  await sheet(s).getByLabel("Filter name").fill("Markets to read 市场");
+  await audit(s, "save filter");
+  await button(s, "Save").click();
+  await gone(s);
+  const chip = saved.getByRole("button", { name: /Markets to read/ });
+  await chip.waitFor();
+  ok(await chip.getAttribute("aria-pressed") === "true" && /3$/.test(await chip.innerText()), `saved and on: ${await chip.innerText()}`);
+  await audit(s, "saved on");
+
+  // from another folder, after a reload: it opens Reports with the filter
+  await page.goto(`${srv.base}/documents`);
+  await chip.waitFor();
+  ok(await chip.getAttribute("aria-pressed") === "false", "in My Files it is off");
+  await audit(s, "saved elsewhere");
+  await chip.click();
+  await page.waitForURL(new RegExp(srv.reports));
+  await series.waitFor();
+  ok(await chip.getAttribute("aria-pressed") === "true" && await chips.locator('[aria-pressed="true"]').count() === 2, "a tap opens the folder with the filter on");
+  await chip.click();
+  ok((await names(s)).length === 7, "a second tap: the whole folder");
+  await chip.click();
+  await button(s, "Rename filter").click();
+  await sheet(s).getByLabel("Filter name").fill("Markets");
+  await button(s, "Save").click();
+  await gone(s);
+  await saved.getByRole("button", { name: /^\s*Markets \d/ }).waitFor();
+  ok((await saved.getByRole("button").count()) === 1, "renamed, not doubled");
+  await button(s, "Remove filter").click();
+  await saved.waitFor({ state: "detached" });
+  ok((await srv.call("GET", "/filters")).filters.length === 0, "removed on the server");
+
+  // a filter whose folder went to the Trash can be removed
+  const books = id("/Books");
+  await srv.call("POST", "/filters", { name: "Old books", folderId: books, status: "unread", tags: [] });
+  await srv.call("POST", "/documents/move", { ids: [books], parentId: "trash" });
+  await page.goto(`${srv.base}/documents/${srv.reports}`);
+  await saved.getByRole("button", { name: /Old books.*folder gone/ }).click();
+  await audit(s, "gone filter");
+  await button(s, "Remove filter").click();
+  await saved.waitFor({ state: "detached" });
+}
+cases["series-phone"] = (s) => { s.close = closeReader(s); return seriesCase(s); };
+cases["series-ipad"] = (s) => { s.close = closeReader(s); return seriesCase(s); };
+cases["series-mac"] = (s) => {
+  s.close = () => s.page.locator(".breadcrumbs").getByRole("button", { name: "To Read", exact: true }).click();
+  return seriesCase(s);
 };
 cases.narrow = async (s) => {
   await open(s, s.srv.reports);
@@ -437,7 +553,8 @@ cases.narrow = async (s) => {
 };
 cases.ipad = cases.narrow;
 const phone = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, colorScheme: "dark" };
-const views = { phone, "filter-phone": phone, "filter-mac": { viewport: { width: 1280, height: 800 }, colorScheme: "dark" }, "filter-ipad": { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true }, mac: { viewport: { width: 1280, height: 800 }, colorScheme: "dark" }, narrow: { viewport: { width: 673, height: 760 } }, ipad: { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true } };
+const mac = { viewport: { width: 1280, height: 800 }, colorScheme: "dark" }, ipad = { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true };
+const views = { phone, "series-phone": phone, "series-mac": mac, "series-ipad": ipad, "filter-phone": phone, "filter-mac": mac, "filter-ipad": ipad, mac, narrow: { viewport: { width: 673, height: 760 } }, ipad };
 const only = process.env.ONLY?.split(",");
 await Promise.all(Object.entries(views).filter(([n]) => !only || only.includes(n)).map(([n, o]) => session(n, o)));
 console.log(failed ? `${failed} FAILED` : "all passed");

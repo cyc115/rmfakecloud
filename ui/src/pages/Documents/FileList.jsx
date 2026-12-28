@@ -4,6 +4,7 @@ import {
   useReactTable,
   getCoreRowModel,
   getSortedRowModel,
+  getExpandedRowModel,
   flexRender,
 } from "@tanstack/react-table";
 import FileIcon from "./FileIcon";
@@ -11,6 +12,9 @@ import moment from "moment";
 import { MOVE_TYPE, dragIds, movedIds } from "./move";
 import { itemsText } from "./fileOps";
 import DocFacts from "./DocFacts";
+import { BsChevronDown, BsChevronRight, BsCollection } from "react-icons/bs";
+import { foldSeries } from "./series";
+import { readingState } from "./fileOps";
 
 // optional: load user-specific locale from config
 // moment.locale(locale); // eg. 'de' or 'fr'
@@ -23,7 +27,13 @@ function formatBytes(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, allSelected, onSelectAll, onMove, canDrop, noteOf }) {
+// seriesText "12 files, 9 unread"
+const seriesText = (nodes) => {
+  const unread = nodes.filter((n) => readingState(n.data) === "unread").length;
+  return `${nodes.length} files${unread ? `, ${unread} unread` : ""}`;
+};
+
+export default function FileListViewer({ listStyle, files, onSelect, selectedIds = [], onSelectItem, onSelectSeries, scopeOf, openSeries, onOpenSeries, allSelected, onSelectAll, onMove, canDrop, noteOf }) {
   // drag and drop: any row drags (with the selection when it is part of it); folders take drops
   const [dropId, setDropId] = useState(null);
   const dragProps = (node) => {
@@ -31,7 +41,8 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
     const props = {
       draggable: true,
       onDragStart: (e) => {
-        e.dataTransfer.setData(MOVE_TYPE, JSON.stringify(dragIds(node.id, selectedIds)));
+        const ids = node.series ? node.children.map((c) => c.id) : [node.id];
+        e.dataTransfer.setData(MOVE_TYPE, JSON.stringify(dragIds(ids, selectedIds)));
         e.dataTransfer.effectAllowed = "move";
       },
     };
@@ -85,24 +96,29 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
             />
           </label>
         ),
-        cell: ({ row }) => (
-          <label className="filelist-tick" onClick={(e) => e.stopPropagation()}>
-            <input
-              type="checkbox"
-              aria-label={`Select ${row.original.data.name}`}
-              checked={selectedIds.includes(row.original.id)}
-              onChange={() => onSelectItem && onSelectItem(row.original.id)}
-              className="filelist-checkbox"
-            />
-          </label>
-        ),
+        cell: ({ row: { original: node } }) => {
+          const ids = node.series ? node.children.map((c) => c.id) : [node.id];
+          const ticked = ids.filter((id) => selectedIds.includes(id)).length;
+          return (
+            <label className="filelist-tick" onClick={(e) => e.stopPropagation()}>
+              <input
+                type="checkbox"
+                aria-label={node.series ? `Select all ${ids.length} of ${node.data.name}` : `Select ${node.data.name}`}
+                checked={ticked === ids.length}
+                ref={(el) => { if (el) el.indeterminate = ticked > 0 && ticked < ids.length; }}
+                onChange={() => (node.series ? onSelectSeries(ids) : onSelectItem && onSelectItem(node.id))}
+                className="filelist-checkbox"
+              />
+            </label>
+          );
+        },
         enableSorting: false,
         size: 40,
       },
       {
         id: 'icon',
         header: '',
-        cell: ({ row }) => <FileIcon file={row.original.data} />,
+        cell: ({ row }) => (row.original.series ? <BsCollection aria-hidden="true" /> : <FileIcon file={row.original.data} />),
         enableSorting: false,
         size: 40,
       },
@@ -110,7 +126,13 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
         accessorKey: 'data.name',
         id: 'name',
         header: 'Name',
-        cell: ({ row }) => (
+        cell: ({ row }) => row.original.series ? (
+          <button type="button" className="filelist-series" aria-expanded={row.getIsExpanded()}>
+            <span className="filelist-name">{row.original.data.name}</span>
+            {row.getIsExpanded() ? <BsChevronDown aria-hidden="true" /> : <BsChevronRight aria-hidden="true" />}
+            <small>{seriesText(row.original.children)}</small>
+          </button>
+        ) : (
           <div className={isFolderClassName(row.original)}>
             <span className="filelist-name">{row.original.data.name}</span>
             {noteOf && noteOf(row.original.data) && <small className="filelist-note">{noteOf(row.original.data)}</small>}
@@ -124,16 +146,16 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
       {
         id: 'metadata',
         header: 'Size',
-        accessorFn: (row) => row.isLeaf ? row.data.size : row.children?.length || 0,
+        accessorFn: (row) => row.isLeaf || row.series ? row.data.size : row.children?.length || 0,
         cell: ({ row }) => (
           <div className="filelist-metadata">
-            {!row.original.isLeaf && <span>{row.original.children?.length ? itemsText(row.original.children.length) : "empty"}</span>}
-            {row.original.isLeaf && <span>{formatBytes(row.original.data.size)}</span>}
+            {!row.original.isLeaf && !row.original.series && <span>{row.original.children?.length ? itemsText(row.original.children.length) : "empty"}</span>}
+            {(row.original.isLeaf || row.original.series) && <span>{formatBytes(row.original.data.size)}</span>}
           </div>
         ),
         sortingFn: (rowA, rowB) => {
-          const valA = rowA.original.isLeaf ? rowA.original.data.size : rowA.original.children?.length || 0;
-          const valB = rowB.original.isLeaf ? rowB.original.data.size : rowB.original.children?.length || 0;
+          const valA = rowA.original.isLeaf || rowA.original.series ? rowA.original.data.size : rowA.original.children?.length || 0;
+          const valB = rowB.original.isLeaf || rowB.original.series ? rowB.original.data.size : rowB.original.children?.length || 0;
           return valA - valB;
         },
       },
@@ -155,12 +177,19 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
         sortDescFirst: true, // Default to newest first for this column
       },
     ],
-    [selectedIds, onSelectItem, allSelected, onSelectAll, noteOf]
+    [selectedIds, onSelectItem, onSelectSeries, allSelected, onSelectAll, noteOf]
   );
 
+  const rows = useMemo(() => foldSeries(files || [], scopeOf), [files]);
   const table = useReactTable({
-    data: files,
+    data: rows,
     columns,
+    getRowId: (node) => node.id,
+    getSubRows: (node) => (node.series ? node.children : undefined),
+    getExpandedRowModel: getExpandedRowModel(),
+    state: { expanded: openSeries },
+    onExpandedChange: onOpenSeries,
+    autoResetExpanded: false,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     enableSortingRemoval: false, // Always have a sort direction
@@ -255,8 +284,8 @@ export default function FileListViewer({ listStyle, files, onSelect, selectedIds
               {table.getRowModel().rows.map(row => (
                 <div
                   key={row.id}
-                  className={"filelist-item p-2" + (selectedIds.includes(row.original.id) ? " ticked" : "") + dropClass(row.original)}
-                  onClick={() => onClickItem(row.original)}
+                  className={"filelist-item p-2" + (row.depth ? " in-series" : "") + (selectedIds.includes(row.original.id) ? " ticked" : "") + dropClass(row.original)}
+                  onClick={() => (row.original.series ? row.toggleExpanded() : onClickItem(row.original))}
                   {...dragProps(row.original)}
                 >
                   <Stack direction="horizontal">

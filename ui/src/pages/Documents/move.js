@@ -4,10 +4,10 @@
 // MOVE_TYPE the dataTransfer type carrying the moved ids (JSON array)
 export const MOVE_TYPE = "application/x-rmfc-move";
 
-// dragIds the items a drag moves: the whole selection when the dragged item
-// is part of it, else that item alone
-export function dragIds(draggedId, selectedIds) {
-  return selectedIds && selectedIds.includes(draggedId) ? [...selectedIds] : [draggedId];
+// dragIds the items a drag moves: the whole selection when what is dragged
+// (one item, or all files of a series) is in it, else just that
+export function dragIds(dragged, selectedIds) {
+  return dragged.every((id) => selectedIds.includes(id)) ? selectedIds : dragged;
 }
 
 // canDrop the ids can move into target: a folder that is not one of them, not
