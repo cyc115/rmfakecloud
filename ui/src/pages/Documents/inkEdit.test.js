@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canEdit, folderPath, withEditParam, editParam, afterSave, Saver, readPdfAccess, writePdfAccess } from "./inkEdit.js";
+import { canEdit, folderPath, withEditParam, editParam, afterSave, Saver, readPdfAccess, writePdfAccess, shiftPages } from "./inkEdit.js";
 
 const node = (name, type, ...folders) => {
   let parent = { id: "__REACT_ARBORIST_INTERNAL_ROOT__", data: { name: "" }, parent: null };
@@ -102,4 +102,12 @@ test("the last yes for a PDF is remembered per document, a no is not", () => {
   const broken = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); }, removeItem() { throw new Error("blocked"); } };
   writePdfAccess("a", true, broken);
   assert.equal(readPdfAccess("a", broken), false);
+});
+
+test("shiftPages keeps every page's entry under its new number", () => {
+  const m = new Map([[1, "a"], [2, "b"], [4, "d"]]);
+  shiftPages(m, 2, 1);
+  assert.deepEqual([...m], [[1, "a"], [3, "b"], [5, "d"]]);
+  shiftPages(m, 3, -1);
+  assert.deepEqual([...m], [[1, "a"], [4, "d"]]);
 });

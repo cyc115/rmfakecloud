@@ -47,6 +47,29 @@ func TestViewPDFCachesUntilAPageChanges(t *testing.T) {
 	}
 }
 
+func TestViewPDFAtKeepsOneOpeningOnItsFile(t *testing.T) {
+	stub := newStubPages(t, 200)
+	b, set := notebookWithPages(t, stub.srv.URL)
+	at := func(view string) *viewPDF {
+		p, err := b.ViewPDFAt("mike", "nb", view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first := at("one")
+	set("p1", "ink-1-more") // the document changes while it is open
+	if at("one") != first {
+		t.Fatal("an open viewer got the bytes of another file")
+	}
+	if at("two") == first || at("") == first {
+		t.Fatal("a new opening must get the document as it is now")
+	}
+	if p, err := b.ViewPDFAt("other", "nb", "one"); err == nil && p == first {
+		t.Fatal("another user got this user's file")
+	}
+}
+
 func TestViewPDFFallbackIsNotCached(t *testing.T) {
 	stub := newStubPages(t, 500)
 	b, tab := newViewBackend(t, stub.srv.URL)

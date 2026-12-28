@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ type viewPDF struct {
 // pdfViewer a backend that can hand out a whole, cacheable PDF of a doc
 type pdfViewer interface {
 	ViewPDF(uid, docID string) (*viewPDF, error)
+	ViewPDFAt(uid, docID, view string) (*viewPDF, error)
 }
 
 // pdfCacheBytes total size of the PDFs kept in memory (LRU)
@@ -125,6 +127,28 @@ func (b *backend15) ViewPDF(uid, docID string) (*viewPDF, error) {
 		b.pdfs.put(key, p)
 	}
 	return p, nil
+}
+
+// pdfViewHeader names one opening of a document in the viewer (any short random id)
+const pdfViewHeader = "X-Pdf-View"
+
+// ViewPDFAt as ViewPDF, but every request of one opening (view, "" = none) gets
+// the bytes its first request got. pdf.js reads the file piece by piece at the
+// offsets it learned first; after a page was written, added or removed, those
+// pieces of the new file are garbage and the pages came out blank (2026-12-28).
+func (b *backend15) ViewPDFAt(uid, docID, view string) (*viewPDF, error) {
+	if view == "" || len(view) > 64 {
+		return b.ViewPDF(uid, docID)
+	}
+	key := strings.Join([]string{"view", uid, docID, view}, "\x00")
+	if p := b.pdfs.get(key); p != nil {
+		return p, nil
+	}
+	p, err := b.ViewPDF(uid, docID)
+	if err == nil {
+		b.pdfs.put(key, p)
+	}
+	return p, err
 }
 
 // servePDF answers GET documents/:docid (type pdf) with Range, ETag and

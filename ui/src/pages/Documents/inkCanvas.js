@@ -16,7 +16,7 @@
 // Page coordinates: x -702..702, y 0..1872 (the tablet's screen units); on a PDF 227/72 units per point, x
 // from the middle of the page as shown, y from its top. The strokes come from
 // GET {api}/edit/docs/{doc}/pages/{n} drawn as rmc draws them; rm-pages turns the edits into ink.
-import { Saver, afterSave } from "./inkEdit";
+import { Saver, afterSave, shiftPages } from "./inkEdit";
 import { swipeStep } from "./scrub";
 
 // the bar's icons, drawn here: as characters each device picks its own font (tofu boxes, or colour emoji on an iPad)
@@ -38,6 +38,10 @@ const READ_ONLY = "Read-only: you can write only in Notebooks / inbox and Notebo
 const EMPTY_PAGE = "This page is still empty on the tablet and can't be written on here yet. Add a page with ⋯ and write there.";
 const LOAD_TIMEOUT_MS = 20000;  // a page GET that has not answered by then failed (network), with Retry
 const INK_DELAY_MS = 300;       // reading: the page's strokes are fetched this long after landing on it
+
+// document id -> its thumbnails' address suffix once its pages were added or removed: kept for the tab, as the
+// browser holds a thumbnail for a minute and page numbers no longer mean the same pages
+const lastRev = new Map();
 
 const HTML = `
   <header>
@@ -154,12 +158,15 @@ export function mountInkEditor(root, opts) {
   let cur = null, closed = false, changed = false, undoing = false;
   let state = "idle";           // saved status: idle | dirty | saving | saved | error
   let lastError = "";
-  let pagesRev = 0;             // bumped by every page add/remove/restore: thumbnails moved
+  let pagesRev = lastRev.get(docId) || 0;  // changed by every page add/remove/restore: a page number's thumbnail address is new
   let pageBusy = false;
   let pagesOk = unified && !isPdf;        // pages can be added/removed: what the last page view said (the reader mounts this only on writable notebooks)
   let sel = new Set(), anchor = 0; // thumbnails picked with shift-/⌘-click (Mac filmstrip)
   // the page before its ink lands: the PDF page image, or (a page saved in this visit) its last strokes
-  let pdfP = opts.pdf || null, pageCount = 0, bgImg = null, bgTok = 0, ghost = null;
+  // pdfAt: after pages were added or removed, page n -> its number in the PDF at hand (0: not in it), until
+  // the PDF fetched again after that (nextPdf) lands; null: the same numbers
+  let pdfP = opts.pdf || null, pdfAt = null, nextPdf = null;
+  let pageCount = 0, bgImg = null, bgTok = 0, ghost = null;
   const seen = new Map();       // n -> the view after the last save here (the PDF is older than that)
   // PDFs: n -> {hash, doc}: the page without its strokes, as of hash (doc null: the document's own PDF is
   // clean, the page has no ink); bgClean: the image on screen came from there
@@ -421,12 +428,13 @@ export function mountInkEditor(root, opts) {
       }
       const doc = await pdfP;
       if (tok !== bgTok || closed) return;
+      const pdfNo = (m) => (pdfAt ? pdfAt[m - 1] || 0 : m >= 1 && m <= doc.numPages ? m : 0);
       if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount); return; } }
-      if (k !== n || !needsImage()) return;
-      await drawPage(doc, k, k, tok, !!b && !b.doc);
+      if (k !== n || !needsImage() || !pdfNo(k)) return;
+      await drawPage(doc, pdfNo(k), k, tok, !!b && !b.doc);
       if (tok !== bgTok || closed) return;
       // the neighbours' data ahead of time (range requests), so paging stays instant
-      for (const m of [k + 1, k - 1]) if (m >= 1 && m <= doc.numPages) doc.getPage(m).catch(() => {});
+      for (const m of [pdfNo(k + 1), pdfNo(k - 1)]) if (m) doc.getPage(m).catch(() => {});
     } catch (e) { /* no image: the ruled page until the strokes land */ }
   }
   // page `at` of doc on screen, as page k
@@ -912,22 +920,34 @@ export function mountInkEditor(root, opts) {
   }
   // Filmstrip images: each one is rendered on demand by rm-pages (~1-2 s), so asking for all of a
   // 50-page notebook at once left the strip blank for ~10 s. Load only thumbnails in or near view,
-  // at most 4 at a time.
+  // at most 4 at a time; one that fails is asked for twice more.
   const thumbs = (() => {
-    let queue = [], inflight = 0, io = null;
+    let queue = [], loading = new Set(), io = null;
     const pump = () => {
-      while (inflight < 4 && queue.length) {
+      while (loading.size < 4 && queue.length) {
         const img = queue.shift();
-        if (!img.isConnected || img.src) continue;
-        inflight++;
-        const done = () => { inflight--; pump(); };
-        img.addEventListener("load", done, { once: true });
-        img.addEventListener("error", done, { once: true });
+        if (!img.isConnected || img.getAttribute("src")) continue;
+        loading.add(img);
+        img.onload = () => { if (loading.delete(img)) pump(); };
+        img.onerror = () => {
+          if (!loading.delete(img)) return;
+          const tries = +(img.dataset.tries || 0) + 1;
+          img.dataset.tries = tries;
+          img.removeAttribute("src");
+          if (tries < 3) setTimeout(() => { queue.push(img); pump(); }, tries * 1500);
+          pump();
+        };
         img.src = img.dataset.src;
       }
     };
     return {
-      reset() { if (io) io.disconnect(); queue = []; io = null; },
+      // what is still on its way is for the old page numbers: given up
+      reset() {
+        if (io) io.disconnect();
+        const old = loading;
+        queue = []; io = null; loading = new Set();
+        for (const img of old) img.removeAttribute("src");
+      },
       watch(img) {
         if (!io) {
           io = new IntersectionObserver((es) => {
@@ -939,13 +959,17 @@ export function mountInkEditor(root, opts) {
       },
     };
   })();
+  let stripImgs = [];           // the filmstrip's images, page 1 first; spliced when pages come and go
   function strip() {
     const total = count();
     if (mode === "phone" || !sideOn || !total || !thumb) return;
     const s = $("strip"), key = total + (canPages() ? "+" : "");
     if (s.dataset.count !== key) {
+      const top = s.scrollTop;
       s.dataset.count = key; s.textContent = "";
       thumbs.reset();
+      const had = stripImgs;
+      stripImgs = [];
       clearSel();
       const pages = canPages();
       const slot = (k, where) => {  // a blue + between two thumbnails: a blank page there
@@ -962,9 +986,14 @@ export function mountInkEditor(root, opts) {
           clearSel(); go(k);
         };
         if (pages) a.oncontextmenu = (e) => { e.preventDefault(); thumbMenu(k, e.clientX, e.clientY); };
-        const img = document.createElement("img"); img.alt = "";
-        img.dataset.src = thumb(k, 200) + (pagesRev ? "?v=" + pagesRev : "");
-        thumbs.watch(img);
+        // a picture already here stays with its page, whatever number that has now
+        let img = had[k - 1];
+        if (!img || !img.naturalWidth) {
+          img = document.createElement("img"); img.alt = "";
+          img.dataset.src = thumb(k, 200) + (pagesRev ? "?v=" + pagesRev : "");
+          thumbs.watch(img);
+        }
+        stripImgs.push(img);
         const sp = document.createElement("span"); sp.textContent = k;
         a.append(img, sp); s.append(a);
       }
@@ -973,6 +1002,7 @@ export function mountInkEditor(root, opts) {
         b.title = "Add a page at the end"; b.innerHTML = "<b>+</b><span>new</span>";
         b.onclick = () => addPage(count(), "after"); s.append(b);
       }
+      s.scrollTop = top;
     }
     for (const a of s.querySelectorAll("a")) a.classList.toggle("cur", +a.dataset.n === n);
     const c = s.querySelector(".cur"); if (c) c.scrollIntoView({ block: "nearest" });
@@ -1126,11 +1156,42 @@ export function mountInkEditor(root, opts) {
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     return j;
   }
-  // pages were added or removed: thumbnails, page numbers and the PDF all moved
+  function newRev() { pagesRev = Date.now(); lastRev.set(docId, pagesRev); $("strip").dataset.count = ""; }
+  // the pages changed elsewhere, nobody knows how: everything is asked for again
   function moved() {
-    pagesRev++; seen.clear(); pdfIds.clear(); pageCount = 0; toldPages = 0;
-    $("strip").dataset.count = "";
+    newRev(); stripImgs = []; seen.clear(); pdfIds.clear(); pageCount = 0; toldPages = 0;
+    nextPdf = null; pdfAt = null;
     pdfP = opts.reloadPdf ? opts.reloadPdf() : null;
+  }
+  // page k was added (by 1) or removed (by -1) here, `total` pages now: every other page keeps its picture,
+  // strokes and PDF page under its new number, so nothing goes blank while the server draws the PDF again
+  // (2026-12-28: over a slow link the whole notebook stayed white after an add or a remove).
+  // blank: the added page is a new, empty one
+  function shifted(k, by, total, blank) {
+    if (!pdfAt) pdfAt = Array.from({ length: count() }, (_, i) => i + 1);
+    for (const list of [pdfAt, stripImgs]) {
+      if (by > 0) list.splice(k - 1, 0, list === pdfAt ? 0 : null); else list.splice(k - 1, 1);
+    }
+    for (const m of [seen, pdfIds]) shiftPages(m, k, by);
+    if (blank) seen.set(k, { strokes: [], pdf_page: null });
+    pageCount = total; view = null; shift = true;
+    newRev();
+  }
+  let shift = false;            // pages came or went since the PDF was last asked for
+  // the PDF with the pages as they are now; the one at hand shows until it lands (or stays, if it fails)
+  function refreshPdf() {
+    shift = false;
+    if (!opts.reloadPdf) return;
+    const p = nextPdf = opts.reloadPdf();
+    p.then(() => {
+      if (closed || nextPdf !== p) return;
+      nextPdf = null; pdfP = p; pdfAt = null;
+      const shown = bgImg && pdfIds.get(n);
+      pdfIds.clear();
+      if (shown) pdfIds.set(n, shown);
+      else if (view) pdfIds.set(n, new Set(view.strokes.map((s) => s.id)));
+      if (needsImage() && !bgImg) drawBg(n);
+    }, () => {});
   }
   // run one page operation: save the page first, one at a time, then show page `to` of the new list
   async function pageOp(what, fn) {
@@ -1141,13 +1202,20 @@ export function mountInkEditor(root, opts) {
     try {
       const to = await fn();
       changed = true;
-      moved();
+      refreshPdf();
       if (onPage) onPage(to);
       await enterPage(to, true);
       return true;
     } catch (e) {
       setStatus(what + " failed: " + e.message);
-      if (/changed|reload/i.test(e.message)) { moved(); await enterPage(n, true); }
+      const why = $("msg").textContent;
+      if (/changed|reload/i.test(e.message)) { moved(); await enterPage(n, true); setStatus(why); }
+      else if (shift) {  // some of several pages went before it failed
+        refreshPdf();
+        const to = Math.min(n, pageCount);
+        if (onPage) onPage(to);
+        await enterPage(to, true); setStatus(why);
+      }
       return false;
     } finally { pageBusy = false; }
   }
@@ -1156,10 +1224,12 @@ export function mountInkEditor(root, opts) {
     return pageOp("Adding a page", async () => {
       const info = await pageInfo(k);
       made = await post(url(k) + "/insert", { page_id: info.page_id, where });
+      shifted(made.n, 1, made.page_count, true);
       return made.n;
     }).then((ok) => {
       if (ok && made) pageToast("New page " + made.n, () => pageOp("Undoing", async () => {
         const j = await post(url(made.n) + "/remove", { page_id: made.page_id });
+        shifted(made.n, -1, j.page_count);
         return j.n;
       }));
     });
@@ -1176,6 +1246,7 @@ export function mountInkEditor(root, opts) {
     let gone = null;
     const ok = await pageOp("Removing page " + k, async () => {
       gone = await post(url(k) + "/remove", { page_id: info.page_id });
+      shifted(k, -1, gone.page_count);
       return gone.n;
     });
     if (ok && gone) pageToast("Page " + k + " removed", () => restore(gone.removed));
@@ -1200,9 +1271,10 @@ export function mountInkEditor(root, opts) {
       for (let i = 0; i < ks.length; i++) {
         try {
           const j = await post(url(ks[i]) + "/remove", { page_id: infos[i].page_id });
+          shifted(ks[i], -1, j.page_count);
           gone.push(j.removed); to = j.n;
         } catch (e) {
-          if (gone.length) { pagesRev++; throw new Error("removed " + gone.length + " of " + ks.length + ", then: " + e.message); }
+          if (gone.length) { throw new Error("removed " + gone.length + " of " + ks.length + ", then: " + e.message); }
           throw e;
         }
       }
@@ -1211,7 +1283,7 @@ export function mountInkEditor(root, opts) {
     clearSel();
     if (ok && gone.length) pageToast(gone.length + " pages removed", () => pageOp("Restoring " + gone.length + " pages", async () => {
       let to = n;
-      for (const id of gone.slice().reverse()) to = (await post(docUrl("restore"), { page_id: id })).n;
+      for (const id of gone.slice().reverse()) to = await bringBack(id);
       return to;
     }));
   }
@@ -1242,9 +1314,12 @@ export function mountInkEditor(root, opts) {
   $("selRemove").onclick = () => removeMany([...sel]);
   $("selClear").onclick = clearSel;
 
-  function restore(pageId) {
-    return pageOp("Restoring", async () => (await post(docUrl("restore"), { page_id: pageId })).n);
+  async function bringBack(pageId) {
+    const j = await post(docUrl("restore"), { page_id: pageId });
+    shifted(j.n, 1, j.page_count);
+    return j.n;
   }
+  function restore(pageId) { return pageOp("Restoring", () => bringBack(pageId)); }
 
   // the menu: under the Page button (mac, iPad), a bottom sheet (phone), or at the pointer (thumbnail)
   function openMenu(items, at) {

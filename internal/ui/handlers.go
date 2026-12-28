@@ -278,7 +278,7 @@ func (app *ReactAppWrapper) getDocument(c *gin.Context) {
 	backend := app.getBackend(c)
 
 	if v, ok := backend.(pdfViewer); ok && exportType == "pdf" {
-		p, err := v.ViewPDF(uid, docid)
+		p, err := v.ViewPDFAt(uid, docid, c.GetHeader(pdfViewHeader))
 		if err != nil {
 			log.Error(err)
 			c.AbortWithStatus(http.StatusInternalServerError)

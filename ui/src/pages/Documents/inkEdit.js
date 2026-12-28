@@ -112,3 +112,14 @@ export class Saver {
     return this.running !== null;
   }
 }
+
+// shiftPages renumbers a page number -> anything map, in place, after page k was added (by 1) or removed
+// (by -1): what belonged to the removed page goes, an added page has nothing yet
+export function shiftPages(map, k, by) {
+  const old = [...map];
+  map.clear();
+  for (const [m, v] of old) {
+    if (by < 0 && m === k) continue;
+    map.set(m >= k ? m + by : m, v);
+  }
+}
