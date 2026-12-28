@@ -84,12 +84,14 @@ const SHAPES = [
   { name: "rotated", attrs: "/MediaBox [0 0 612 792] /Rotate 90", w: 792, h: 612, marks: [[100, 100, RED, 100, 100], [500, 700, BLUE, 700, 500]] },
   { name: "cropped", attrs: "/MediaBox [0 0 612 792] /CropBox [50 60 450 660]", w: 400, h: 600, marks: [[150, 560, RED, 100, 100], [400, 110, BLUE, 350, 550]] },
   { name: "long", attrs: "/MediaBox [0 0 612 1400]", w: 612, h: 1400, marks: [[100, 1300, RED, 100, 100], [500, 100, BLUE, 500, 1300]] },
+  // a page inserted into the PDF: a notebook page, 1404 x 1872 units, which the document's own PDF holds at 1404 pt
+  { name: "inserted", attrs: "/MediaBox [0 0 1404 1872]", w: 1404 / U, h: 1872 / U, dot: 38, marks: [[100 * U, 1872 - 100 * U, RED, 100, 100], [300 * U, 1872 - 500 * U, BLUE, 300, 500]] },
 ];
 // page 1 has a stroke of the tablet: in the document's own PDF, not in base.pdf
 const BAKED = { x0: 100, x1: 250, y: 200 };
 const inkX = (sh, x) => (x - sh.w / 2) * U;
 function shapePdf(list, baked) {
-  return pdfFile(list.map((sh) => [sh.attrs, sh.marks.map(([x, y, c]) => `${c} rg ${x - 6} ${y - 6} 12 12 re f `).join("")
+  return pdfFile(list.map((sh) => [sh.attrs, sh.marks.map(([x, y, c]) => { const d = sh.dot || 12; return `${c} rg ${x - d / 2} ${y - d / 2} ${d} ${d} re f `; }).join("")
     + (baked && sh === SHAPES[0] ? `0 G 1.14 w ${BAKED.x0} ${792 - BAKED.y} m ${BAKED.x1} ${792 - BAKED.y} l S` : "")]));
 }
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64");
@@ -1154,6 +1156,26 @@ async function pdfFlow(s, name, kind) {
   await page.goto(`${base}/documents/pdf-new?page=1`);
   ok(await page.getByText("Open this PDF on the tablet once first.").first().waitFor({ timeout: 8000 }).then(() => true, () => false) && await page.locator(".ink-ed").count() === 0,
     `${name}: a PDF not yet opened on the tablet says so and stays read-only`);
+
+  // 0. an inserted page: how big it is comes with its ink, so nothing is written at a wrong size before
+  { const at = SHAPES.length, shp = SHAPES[at - 1];
+    ctl.hold[at] = gate();
+    await page.goto(`${base}/documents/pdf-ink?page=${at}`);
+    await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
+    await until(s, () => redMark(page), 8000);
+    await R(page, "toolPen").click();
+    await page.waitForTimeout(200);
+    let k = saves(s).length;
+    const p = pdfAt(await canvasBox(page), shp, 100, 200);
+    await pdfPen(s, kind, p);
+    ok(/still loading/.test(await R(page, "msg").textContent()), `${name}: inserted PDF page: a pen before its size is known is told to wait`);
+    release(s, at);
+    await inkLanded(s);
+    await pdfPen(s, kind, p);
+    const r = await save(s, k), q = r && r.body.add[0].p;
+    ok(r && r.status === 200 && r.body.add.length === 1 && Math.hypot(q[0] - inkX(shp, 100), q[1] - 200 * U) < 5, `${name}: inserted PDF page: then the pen writes, in the right place`);
+    await savedDot(s);
+  }
 
   // 1. the PDF page at once; a stroke before the ink lands
   ctl.hold[1] = gate();
