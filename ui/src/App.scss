@@ -665,4 +665,5 @@ main h2 {
 }
 .no-caret::after { display: none !important; }
 .mobile-reader .react-pdf__Page { background-color: transparent !important; }
-.mobile-reader .reader-doc { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mobile-reader .reader-doc,
+.mobile-reader .react-pdf__message { flex: 1; min-height: 0; display: flex; flex-direction: column; }  // the saved picture stands where the page will

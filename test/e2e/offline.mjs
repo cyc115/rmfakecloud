@@ -279,6 +279,10 @@ async function phone(name, opts) {
       await c.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - 200 * d, y: 402 }] });
       await c.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     };
+    // the saved picture stands exactly where the page is drawn (2026-12-28: it hung at the top and then jumped)
+    const box = (sel) => page.locator(sel).first().boundingBox();
+    const near = (a, b) => !!a && !!b && ["x", "y", "width"].every((k) => Math.abs(a[k] - b[k]) < 1.5);
+    const where = (b) => b && `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}`;
     let t0 = Date.now();
     await page.goto(url);
     ok(await drawn(page), `${name}: first open: the page is drawn (${Date.now() - t0} ms at 150 ms per answer)`);
@@ -291,7 +295,10 @@ async function phone(name, opts) {
     t0 = Date.now();
     await page.goto(url);
     ok(await until(() => page.locator('[data-testid="page-peek"]').first().isVisible(), 1500), `${name}: reopened at 1 s per answer: the page as last drawn shows (${Date.now() - t0} ms)`);
+    const kept1 = await box('[data-testid="page-peek"]');
     ok(await drawn(page) && await until(async () => (await page.locator('[data-testid="page-peek"]').count()) === 0), `${name}: then the real one replaces it`);
+    const real = await box('[data-testid="page-now"] canvas');
+    ok(near(kept1, real), `${name}: in the same place (${where(kept1)} -> ${where(real)})`);
     st.delay = 0;
     await sleep(500);
     await s.down(true);
@@ -299,6 +306,7 @@ async function phone(name, opts) {
     ok(await until(() => page.locator('[data-testid="page-peek"]').first().isVisible()), `${name}: offline: the page shows`);
     ok(await until(async () => (await reader.getAttribute("data-pages")) === "3", 15000), `${name}: offline: it knows how many pages there are`);
     await sleep(4000);
+    ok(near(await box('[data-testid="page-peek"]'), real), `${name}: offline: it stays in that place (${where(await box('[data-testid="page-peek"]'))})`);
     await s.shot(page, "offline-page");
     await swipe(page, 1);
     ok(await until(async () => (await reader.getAttribute("data-page")) === "2") && await until(() => page.locator('[data-testid="page-peek"]').first().isVisible()), `${name}: offline: a swipe turns to the next one`);
