@@ -19,8 +19,18 @@ export function folderPath(node) {
   return names.join(" / ");
 }
 
+// PDFs: rm-pages says which ones may be written on (apiservice.editAccess). Its last yes is kept per
+// document, so such a PDF opens on the right screen at once; no is not kept.
+const pdfKey = (id) => `rmEdit.pdf.v1:${id}`;
+export function readPdfAccess(id, storage = globalThis.localStorage) {
+  try { return storage?.getItem(pdfKey(id)) === "1"; } catch { return false; }
+}
+export function writePdfAccess(id, yes, storage = globalThis.localStorage) {
+  try { if (yes) storage?.setItem(pdfKey(id), "1"); else storage?.removeItem(pdfKey(id)); } catch { /* blocked: asked each time */ }
+}
+
 // whether to offer the pen: Mike's inbox and Work notebooks (or a document in a folder of that
-// name) and scratch notebooks named "AI ..."; PDFs and ebooks never
+// name) and scratch notebooks named "AI ..."; not PDFs (above) or ebooks
 export function canEdit(node) {
   const d = node && node.data;
   if (!d || d.isFolder || d.type !== "notebook") return false;

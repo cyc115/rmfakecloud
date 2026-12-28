@@ -219,6 +219,48 @@ func (app *ReactAppWrapper) savePage(c *gin.Context) {
 	}
 }
 
+type firstInkReq struct {
+	DocID  string `json:"doc_id" binding:"required"`
+	PageID string `json:"page_id" binding:"required"`
+	// RM the page's .rm file, standard base64
+	RM []byte `json:"rm" binding:"required"`
+	// Content the new .content (standard base64) of a PDF without a page list,
+	// built from the one with hash BaseContentHash; both or neither
+	Content         []byte `json:"content"`
+	BaseContentHash string `json:"base_content_hash"`
+}
+
+// firstInk POST pages/first-ink: rm-pages wrote on a PDF page that has no .rm
+// yet; 409 when it has one by now
+func (app *ReactAppWrapper) firstInk(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSavePageBody)
+	var req firstInkReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, viewmodel.NewErrorResponse("body too large"))
+			return
+		}
+		badReq(c, "body must be {doc_id, page_id, rm: base64, content?: base64, base_content_hash?}")
+		return
+	}
+	hash, err := app.organizer.FirstInk(userID(c), req.DocID, req.PageID, req.RM, req.Content, req.BaseContentHash)
+	switch {
+	case errors.Is(err, autoorganize.ErrNotRM), errors.Is(err, autoorganize.ErrNotPDF),
+		errors.Is(err, autoorganize.ErrBadContent):
+		badReq(c, err.Error())
+	case errors.Is(err, autoorganize.ErrVanished), errors.Is(err, autoorganize.ErrNoPage):
+		c.AbortWithStatusJSON(http.StatusNotFound, viewmodel.NewErrorResponse(err.Error()))
+	case errors.Is(err, autoorganize.ErrPageChanged), errors.Is(err, autoorganize.ErrContentChanged),
+		errors.Is(err, autoorganize.ErrHasPageList):
+		c.AbortWithStatusJSON(http.StatusConflict, viewmodel.NewErrorResponse(err.Error()))
+	case err != nil:
+		app.autoOrganizeError(c, err)
+	default:
+		c.JSON(http.StatusOK, gin.H{"hash": hash})
+	}
+}
+
 type appendPageReq struct {
 	DocID string `json:"doc_id" binding:"required"`
 	// AfterPageID the page the caller saw last; 409 when it is no longer last

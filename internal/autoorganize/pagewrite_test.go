@@ -3,6 +3,8 @@ package autoorganize
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -105,5 +107,41 @@ func TestSavePageRefusesSync10(t *testing.T) {
 	svc, _, _ := newService(t, storage)
 	if _, err := svc.SavePage(uid, "nb", "p1", "x", rmBytes("")); err == nil {
 		t.Fatal("sync10 user accepted")
+	}
+}
+
+// a conflict whose re-read fails must be an error: the tree in memory still
+// holds this write's own page hash, which is not a write that landed
+func TestSavePageConflictWithAnUnreadableTree(t *testing.T) {
+	for _, broken := range []string{"root index", "document index"} {
+		t.Run(broken, func(t *testing.T) {
+			ft, storage := newHarness(t, uid, true)
+			ft.Notebook("nb", "Daily", "")
+			first := rmBytes("v1")
+			if err := ft.SetPage("nb", "p1", first); err != nil {
+				t.Fatal(err)
+			}
+			if err := ft.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			stale := cachedTree(t, storage)
+			if err := ft.SetPage("nb", "p1", rmBytes("v2 written on the tablet")); err != nil {
+				t.Fatal(err)
+			}
+			if err := ft.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			hash := rootOf(t, storage)
+			if broken == "document index" {
+				hash = ft.ServerDoc("nb").Hash
+			}
+			if err := os.Remove(filepath.Join(blobDir(storage), hash)); err != nil {
+				t.Fatal(err)
+			}
+			h, changed, err := savePage(stale, storage.BlobStorage(uid), "nb", "p1", sha256Hex(first), rmBytes("v1 + web"), 1)
+			if err == nil {
+				t.Fatalf("reported as saved: %q %v", h, changed)
+			}
+		})
 	}
 }

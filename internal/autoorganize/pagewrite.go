@@ -44,6 +44,19 @@ func patchMetadataEdit(raw []byte, version int, nowMs int64) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// rereadDoc builds docID afresh in t before a write is tried again after a
+// generation conflict. fs.UpdateTree ignores a failed Mirror, and Mirror a
+// failed document: the tree would then still hold this write's own entry,
+// which must not read as "already landed".
+func rereadDoc(t *models.HashTree, bs *fs.LocalBlobStorage, docID string) error {
+	_ = t.Remove(docID) // an error only says it is gone
+	t.Hash = ""
+	if _, err := t.Mirror(bs); err != nil {
+		return fmt.Errorf("cannot re-read the tree: %w", err)
+	}
+	return nil
+}
+
 // savePage replaces the .rm blob of pageID in docID with rm when the page's
 // current blob hash is baseHash, under fs.UpdateTree: the check runs again on
 // every generation conflict, so a tablet upload that lands first wins and
@@ -54,7 +67,14 @@ func patchMetadataEdit(raw []byte, version int, nowMs int64) ([]byte, error) {
 func savePage(tree *models.HashTree, bs *fs.LocalBlobStorage, docID, pageID, baseHash string, rm []byte, nowMs int64) (newHash string, changed bool, err error) {
 	newHash = sha256Hex(rm)
 	entryName := docID + "/" + pageID + ".rm"
+	retry := false
 	err = fs.UpdateTree(tree, bs, func(t *models.HashTree) error {
+		if retry {
+			if err := rereadDoc(t, bs, docID); err != nil {
+				return err
+			}
+		}
+		retry = true
 		doc, err := t.FindDoc(docID)
 		if err != nil || doc.Deleted {
 			return ErrVanished
