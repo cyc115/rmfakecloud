@@ -126,7 +126,7 @@ async function audit(s, label) {
   await page.waitForTimeout(350); // sheets slide in
   await page.screenshot({ path: `${out}/${s.name}-${label.replace(/\W+/g, "_")}.png` });
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  const scope = (await sheet(s).count()) ? '[role="dialog"]' : "body";
+  const scope = (await sheet(s).count()) ? '[role="dialog"]' : (await page.locator(".filter-menu.show").count()) ? ".filter-menu.show" : "body";
   const all = page.locator(`${scope} button:not(.btn-close):visible, ${scope} input:not(.btn-check):not([type=file]):visible, ${scope} label.btn:visible`), bad = [];
   const n = await all.count();
   for (let i = 0; i < n; i++) {
@@ -330,6 +330,20 @@ const cases = {
   },
 };
 // the library of the filter cases: To Read has Paper (10 pages, on page 4) and Long (never opened)
+// the Tags menu, a sheet on a phone
+const tagBox = (s, t) => s.page.locator(".filter-tags label").filter({ has: s.page.locator("span", { hasText: new RegExp(`^#${t}$`) }) });
+const openTags = async (s) => { await button(s, "Tags").click(); await s.page.locator(".filter-tags").waitFor(); };
+// a menu opens right under its button
+const under = async (s, name) => {
+  await s.page.waitForTimeout(100);
+  const b = await button(s, name).boundingBox(), m = await s.page.locator(".filter-menu.show").boundingBox();
+  s.ok(m.y >= b.y + b.height - 1 && m.y < b.y + b.height + 12 && m.x < b.x + b.width && m.x + m.width > b.x, `the ${name} menu is under its button`);
+};
+const closeTags = async (s) => {
+  if (await sheet(s).count()) { await sheet(s).getByRole("button", { name: /^Show \d+/ }).click(); await gone(s); }
+  else { await s.page.keyboard.press("Escape"); await s.page.locator(".filter-tags").waitFor({ state: "hidden" }); }
+};
+const pickTag = async (s, t) => { await openTags(s); await tagBox(s, t).click(); await closeTags(s); };
 async function filterCase(s, narrow) {
   const { page, ok, srv } = s;
   await srv.upload("Paper", srv.toRead, pdf(10));
@@ -342,31 +356,40 @@ async function filterCase(s, narrow) {
   await srv.call("POST", "/documents/tags", { ids: [paper], add: ["Asset mgmt", "ai"] });
   for (let i = 0; i < 6; i++) await srv.call("POST", "/documents/tags", { ids: [id(`/Reports/${W[2]}`)], add: [`topic number ${i}`] });
   const chip = (t) => page.getByTestId("filter-bar").getByRole("button", { name: t });
-  const pressed = () => page.getByTestId("filter-bar").locator('[aria-pressed="true"]').allInnerTexts();
+  const pressed = async () => (await page.getByTestId("filter-bar").locator('[aria-pressed="true"], .picked').allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
   const facts = (t) => row(s, t).locator(".doc-facts").innerText().then((x) => x.replace(/\s+/g, " "));
 
   await open(s, srv.reports);
   await audit(s, "list");
   ok(await facts(W[0]) === "✓ Finished #security" && await facts("北京") === "Unread", `rows say how far: ${await facts(W[0])} / ${await facts("北京")}`);
   ok(await row(s, "To Read").locator(".doc-facts").count() === 0, "a folder has no progress");
-  ok((await chip("All").innerText()) === "All 7" && (await chip("Unread").innerText()) === "Unread 5", "counts include the subfolders");
-  if (narrow) ok(await page.getByTestId("filter-bar").evaluate((e) => e.scrollWidth > e.clientWidth && e.clientHeight < 60), "the chips are one row that scrolls");
+  ok((await chip("All").textContent()) === "All 7" && (await chip("Unread").innerText()) === "Unread 5", "counts include the subfolders");
+  const bar = page.getByTestId("filter-bar"), high = () => bar.evaluate((e) => e.clientHeight);
+  ok(await bar.evaluate((e) => e.scrollWidth <= e.clientWidth) && await high() < 60, `the filter is one row: ${await high()}px`);
 
   // state, then tags on top
   const y = (await chip("All").boundingBox()).y;
   await chip("Reading").click();
   ok((await names(s)).join() === "Paper" && /in To Read/.test(await row(s, "Paper").innerText()) && /40%/.test(await facts("Paper")), "Reading: the file of the subfolder, with where it is and 40%");
   await audit(s, "reading");
-  await chip("Reading").click();
-  ok((await names(s)).length === 7, "the same chip again: everything back");
-  await chip("#security").click();
+  await chip("All").click();
+  ok((await names(s)).length === 7, "All: everything back");
+  await openTags(s);
+  ok((await tagBox(s, "security").innerText()).replace(/\s+/g, " ") === "#security 3" && await page.locator(".filter-tags label").count() === 9, "the Tags menu has all 9 tags with their counts");
+  if (s.name !== "filter-phone" && s.name !== "filter-narrow") await under(s, "Tags");
+  await audit(s, "tags menu");
+  await tagBox(s, "security").click();
+  ok(await page.locator(".filter-tags").isVisible(), "a tick keeps the menu open");
+  await closeTags(s);
   ok((await names(s)).sort().join() === ["Paper", W[0], W[1]].sort().join(), "#security: three files, no folders");
   await chip("Finished").click();
   ok((await names(s)).join() === W[0] && (await pressed()).length === 2, "and Finished: one");
-  await chip("Finished").click();
-  await chip("#ai").click();
+  await chip("All").click();
+  await pickTag(s, "ai");
+  await audit(s, "two tags");
   ok((await names(s)).join() === "Paper", "two tags: the file with both");
-  await chip("#ai").click();
+  await chip("Remove #ai").click();
+  ok((await names(s)).length === 3, "✕ takes a tag off");
 
   // the actions take what is shown, not what is hidden
   await page.getByLabel("Select all").click();
@@ -408,13 +431,13 @@ async function filterCase(s, narrow) {
   // another folder starts without a filter
   await page.locator(".breadcrumbs").getByRole("button", { name: "My Files" }).click();
   await row(s, "Reports").waitFor();
-  ok((await pressed()).join() === "All 7", `My Files is not filtered: ${await pressed()}`);
+  ok((await chip("All").getAttribute("aria-pressed")) === "true" && (await pressed()).length === 1, `My Files is not filtered: ${await pressed()}`);
 }
 // the full-screen reader hides its bars: a tap in the middle brings them back
 const bars = async (s) => {
   if (await s.page.getByTestId("reader-top").count()) return;
   const { width, height } = s.page.viewportSize();
-  await s.page.touchscreen.tap(width / 2, height / 2);
+  await s.page.mouse.click(width / 2, height / 2);
   await s.page.getByTestId("reader-top").waitFor();
 };
 const closeReader = (s) => async () => { await bars(s); await s.page.getByLabel("Back to folder").click(); };
@@ -424,7 +447,7 @@ const touch = (narrow) => (s) => {
   return filterCase(s, narrow);
 };
 cases["filter-phone"] = touch(true);
-cases["filter-ipad"] = touch(false);
+cases["filter-ipad"] = cases["filter-narrow"] = touch(false);
 cases["filter-mac"] = (s) => {
   s.turnPage = () => s.page.getByLabel("Next page").click();
   s.close = () => s.page.locator(".breadcrumbs").getByRole("button", { name: "Reports", exact: true }).click();
@@ -499,11 +522,12 @@ async function seriesCase(s) {
   await srv.call("POST", "/documents/move", { ids: [id("/Reports/To Read/Digest 2026-12-07")], parentId: id("/Reports/Read") });
 
   // save a filter of Reports
-  const chips = page.getByTestId("filter-bar"), saved = page.getByTestId("saved-filters");
+  const chips = page.getByTestId("filter-bar"), saved = chips.getByRole("button", { name: "Saved filters" });
+  const item = (n) => page.locator(".filter-menu.show").getByRole("button", { name: n });
   await page.goto(`${srv.base}/documents/${srv.reports}`);
-  ok(await saved.count() === 0, "nothing saved: no row for it");
+  ok(await saved.count() === 0, "nothing saved: no button for it");
   await chips.getByRole("button", { name: "Unread" }).click();
-  await chips.getByRole("button", { name: "#market" }).click();
+  await pickTag(s, "market");
   ok(/Digest/.test((await names(s)).join()) && /^Digest\s+3 files/.test(await series.innerText()), `a filtered list folds across subfolders: ${(await series.innerText()).replace(/\n/g, " ")}`);
   await series.click();
   ok(/in Read/.test(await row(s, "Digest 2026-12-07").innerText()), "and says where each file is");
@@ -514,30 +538,38 @@ async function seriesCase(s) {
   await audit(s, "save filter");
   await button(s, "Save").click();
   await gone(s);
-  const chip = saved.getByRole("button", { name: /Markets to read/ });
-  await chip.waitFor();
-  ok(await chip.getAttribute("aria-pressed") === "true" && /3$/.test(await chip.innerText()), `saved and on: ${await chip.innerText()}`);
+  await saved.waitFor();
+  ok(await button(s, "Save filter").count() === 0, "saved: nothing left to save");
   await audit(s, "saved on");
+  await saved.click();
+  await under(s, "Saved filters");
+  const mine = item(/Markets to read/);
+  ok(/3$/.test(await mine.innerText()) && /active/.test(await mine.getAttribute("class")), `saved and on: ${(await mine.innerText()).replace(/\n/g, " ")}`);
+  await audit(s, "saved menu");
 
   // from another folder, after a reload: it opens Reports with the filter
   await page.goto(`${srv.base}/documents`);
-  await chip.waitFor();
-  ok(await chip.getAttribute("aria-pressed") === "false", "in My Files it is off");
+  await saved.click();
+  ok(!/active/.test(await mine.getAttribute("class")), "in My Files it is off");
   await audit(s, "saved elsewhere");
-  await chip.click();
+  await mine.click();
   await page.waitForURL(new RegExp(srv.reports));
   await series.waitFor();
-  ok(await chip.getAttribute("aria-pressed") === "true" && await chips.locator('[aria-pressed="true"]').count() === 2, "a tap opens the folder with the filter on");
-  await chip.click();
+  ok(await chips.locator('[aria-pressed="true"]').innerText().then((t) => /^Unread/.test(t)) && await chips.locator(".picked").count() === 1, "a tap opens the folder with the filter on");
+  await saved.click();
+  await mine.click();
   ok((await names(s)).length === 7, "a second tap: the whole folder");
-  await chip.click();
-  await button(s, "Rename filter").click();
+  await saved.click();
+  await mine.click();
+  await saved.click();
+  await item("Rename filter").click();
   await sheet(s).getByLabel("Filter name").fill("Markets");
   await button(s, "Save").click();
   await gone(s);
-  await saved.getByRole("button", { name: /^\s*Markets \d/ }).waitFor();
-  ok((await saved.getByRole("button").count()) === 1, "renamed, not doubled");
-  await button(s, "Remove filter").click();
+  await saved.click();
+  await item(/^\s*Markets\s*\d/).waitFor();
+  ok((await page.locator(".filter-menu.show button").count()) === 3, "renamed, not doubled");
+  await item("Remove filter").click();
   await saved.waitFor({ state: "detached" });
   ok((await srv.call("GET", "/filters")).filters.length === 0, "removed on the server");
 
@@ -546,7 +578,8 @@ async function seriesCase(s) {
   await srv.call("POST", "/filters", { name: "Old books", folderId: books, status: "unread", tags: [] });
   await srv.call("POST", "/documents/move", { ids: [books], parentId: "trash" });
   await page.goto(`${srv.base}/documents/${srv.reports}`);
-  await saved.getByRole("button", { name: /Old books.*folder gone/ }).click();
+  await saved.click();
+  await item(/Old books.*folder gone/).click();
   await audit(s, "gone filter");
   await button(s, "Remove filter").click();
   await saved.waitFor({ state: "detached" });
@@ -565,9 +598,57 @@ cases.narrow = async (s) => {
   await audit(s, "move sheet");
 };
 cases.ipad = cases.narrow;
+// Upload: the button, and files dropped anywhere on the list
+async function uploadCase(s) {
+  const { page, ok, srv, posts } = s;
+  await open(s, srv.reports);
+  ok(await page.getByText("Drag").count() === 0 && (await button(s, "Upload").boundingBox()).height < 60, "Upload is a button, no box");
+  const chooser = page.waitForEvent("filechooser");
+  await button(s, "Upload").click();
+  await (await chooser).setFiles({ name: "Picked.pdf", mimeType: "application/pdf", buffer: PDF });
+  await row(s, "Picked").waitFor();
+  ok(await has(s, "/Reports/Picked"), "a picked file is uploaded into this folder");
+
+  if (s.name === "upload-phone") return; // nothing to drag there
+
+  // files from the computer, as the browser itself hands them over
+  const cdp = await page.context().newCDPSession(page), dir = fs.mkdtempSync(path.join(os.tmpdir(), "drop-"));
+  const drag = async (type, name, on = ".filelist-item") => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, PDF);
+    const b = await page.locator(on).first().boundingBox(), view = page.viewportSize();
+    const at = { x: b.x + b.width / 2, y: Math.min(b.y + b.height, view.height - 30) - 12, data: { items: [], files: [file], dragOperationsMask: 1 } };
+    for (const t of type === "drop" ? ["dragEnter", "dragOver", "drop"] : [type]) { await cdp.send("Input.dispatchDragEvent", { type: t, ...at }); await page.waitForTimeout(150); }
+  };
+  const hint = page.locator(".file-drop");
+  await drag("dragEnter", "Dropped.pdf");
+  await hint.waitFor();
+  ok(/Drop to upload to Reports/.test(await hint.innerText()), "it says where a drop goes");
+  await page.screenshot({ path: `${out}/${s.name}-drop.png` });
+  await drag("drop", "Dropped.pdf");
+  await row(s, "Dropped").waitFor();
+  await hint.waitFor({ state: "detached" });
+  ok(await has(s, "/Reports/Dropped"), "a file dropped on a row is uploaded into this folder");
+  // the empty space under the rows
+  await drag("drop", "Below.pdf", ".file-pane");
+  await row(s, "Below").waitFor();
+  const before = posts.length;
+  await drag("drop", "photo.png");
+  await page.getByText(/Not uploaded: photo.png/).waitFor();
+  ok(posts.length === before, "a picture is refused with a reason");
+  // a row dragged over the list is not an upload
+  await row(s, W[0]).evaluate((e) => { const d = new DataTransfer(); e.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: d })); e.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: d })); });
+  ok(await hint.count() === 0, "dragging a row shows no upload hint");
+  fs.rmSync(dir, { recursive: true, force: true });
+  await page.goto(`${srv.base}/documents/trash`);
+  await page.getByText("My Files").first().waitFor();
+  ok(await button(s, "Upload").count() === 0, "no upload into the Trash");
+}
+cases["upload-mac"] = uploadCase;
+cases["upload-phone"] = uploadCase;
 const phone = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, colorScheme: "dark" };
 const mac = { viewport: { width: 1280, height: 800 }, colorScheme: "dark" }, ipad = { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true };
-const views = { phone, "series-phone": phone, "series-mac": mac, "series-ipad": ipad, "filter-phone": phone, "filter-mac": mac, "filter-ipad": ipad, mac, narrow: { viewport: { width: 673, height: 760 } }, ipad };
+const views = { phone, "upload-mac": mac, "upload-phone": phone, "filter-narrow": { viewport: { width: 673, height: 760 } }, "series-phone": phone, "series-mac": mac, "series-ipad": ipad, "filter-phone": phone, "filter-mac": mac, "filter-ipad": ipad, mac, narrow: { viewport: { width: 673, height: 760 } }, ipad };
 const only = process.env.ONLY?.split(",");
 await Promise.all(Object.entries(views).filter(([n]) => !only || only.includes(n)).map(([n, o]) => session(n, o)));
 console.log(failed ? `${failed} FAILED` : "all passed");
