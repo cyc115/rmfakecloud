@@ -14,9 +14,10 @@ function tree() {
 }
 
 test("dragIds moves the selection when the dragged item is in it", () => {
-  assert.deepEqual(dragIds("doc", ["a", "doc"]), ["a", "doc"]);
-  assert.deepEqual(dragIds("doc", ["a"]), ["doc"]);
-  assert.deepEqual(dragIds("doc", []), ["doc"]);
+  assert.deepEqual(dragIds(["doc"], ["a", "doc"]), ["a", "doc"]);
+  assert.deepEqual(dragIds(["doc"], ["a"]), ["doc"]);
+  assert.deepEqual(dragIds(["doc"], []), ["doc"]);
+  assert.deepEqual(dragIds(["doc", "b"], ["b"]), ["doc", "b"]);
 });
 
 test("canDrop: only into a folder that is not moved or inside a moved folder", () => {

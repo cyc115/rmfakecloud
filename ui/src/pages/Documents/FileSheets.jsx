@@ -182,6 +182,42 @@ export function RenameSheet({ name, onRename, onClose }) {
   );
 }
 
+// FilterSheet names a filter: a new one, or one that is saved
+export function FilterSheet({ title, name, detail, onSave, onClose }) {
+  const [value, setValue] = useState(name);
+  const { busy, error, run } = useAction();
+  const next = value.trim();
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (next) run(() => onSave(next)); }}>
+        <Modal.Body>
+          <Form.Control autoFocus aria-label="Filter name" maxLength={60} value={value} onChange={(e) => setValue(e.target.value)} />
+          <p className="file-sheet-label">{detail}</p>
+          <Problem text={error} />
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="outline-secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy || !next}>Save</Button>
+        </Modal.Footer>
+      </form>
+    </Sheet>
+  );
+}
+
+// GoneFilterSheet a saved filter whose folder was deleted
+export function GoneFilterSheet({ name, onRemove, onClose }) {
+  const { busy, error, run } = useAction();
+  return (
+    <Sheet title={`Remove “${name}”?`} onClose={onClose}>
+      <Modal.Body>The folder of this filter is gone or in the Trash.<Problem text={error} /></Modal.Body>
+      <Modal.Footer>
+        <Button variant="outline-secondary" onClick={onClose}>Keep</Button>
+        <Button disabled={busy} onClick={() => run(onRemove)}>Remove filter</Button>
+      </Modal.Footer>
+    </Sheet>
+  );
+}
+
 export function PurgeSheet({ count, onPurge, onClose }) {
   const { busy, error, run } = useAction();
   return (

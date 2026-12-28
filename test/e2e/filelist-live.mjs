@@ -1,4 +1,4 @@
-// Read-only check of the live file list: opens a folder, tries the filter chips, ticks files, opens the Move and Tag sheets, on a phone and
+// Read-only check of the live file list: opens a folder, unfolds a series, tries the filter chips, ticks files, opens the Move and Tag sheets, on a phone and
 // a Mac window. Every request that would change something is answered here and counted as a failure; the
 // tag sheet's POST documents/tags without add/remove only reads and goes through.
 //   RMFC_URL=https://remarkable.svc.mikechen.info RMFC_JWT_SECRET=... FOLDER=<folder id> node test/e2e/filelist-live.mjs
@@ -39,6 +39,16 @@ for (const [name, opts] of [["phone", { viewport: { width: 412, height: 915 }, i
     const rows = page.locator(".filelist-item");
     await rows.first().waitFor();
     console.log(`     ${name}: list in ${Date.now() - t0} ms, ${await rows.count()} rows`);
+    // a series row: what folds, and it unfolds
+    const series = page.locator(".filelist-series");
+    console.log(`     ${name}: series ${(await series.allInnerTexts()).map((t) => t.replace(/\n/g, " ")).join(" | ") || "none"}`);
+    if (await series.count()) {
+      const before = await rows.count(), size = Number((await series.first().locator("small").innerText()).match(/\d+/)[0]);
+      await series.first().click();
+      ok(await rows.count() === before + size, `${name}: the first series unfolds ${size} files`);
+      await page.screenshot({ path: `${out}/${name}-series.png` });
+      await series.first().click();
+    }
     // the filter: the count on a chip is the number of rows it gives
     const chips = page.getByTestId("filter-bar").getByRole("button");
     console.log(`     ${name}: ${(await chips.allInnerTexts()).join(" | ")}`);
@@ -48,11 +58,13 @@ for (const [name, opts] of [["phone", { viewport: { width: 412, height: 915 }, i
       const want = Number((await chip.locator("small").innerText()));
       await chip.click();
       await page.waitForTimeout(200);
-      ok(await rows.count() === want, `${name}: ${t} shows ${await rows.count()} of ${want}`);
+      const folded = (await series.locator("small").allInnerTexts()).reduce((n, x) => n + Number(x.match(/\d+/)[0]) - 1, 0);
+      ok(await rows.count() + folded === want, `${name}: ${t} shows ${await rows.count()} rows for ${want} files`);
+      ok(await page.getByRole("button", { name: /(Save|Rename) filter/ }).isVisible(), `${name}: ${t} can be saved`);
       await page.screenshot({ path: `${out}/${name}-filter-${t === "#" ? "tag" : t}.png` });
       await chip.click();
     }
-    const files = rows.filter({ has: page.locator(".filelist-metadata", { hasText: /Bytes|KB|MB/ }) });
+    const files = rows.filter({ has: page.locator(".filelist-metadata", { hasText: /Bytes|KB|MB/ }), hasNot: page.locator(".filelist-series") });
     const n = Math.min(3, await files.count());
     for (let i = 0; i < n; i++) await files.nth(i).locator(".filelist-tick").click();
     ok(await page.getByText(`${n} selected`).isVisible(), `${name}: ${n} selected`);

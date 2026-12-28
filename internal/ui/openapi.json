@@ -3110,6 +3110,249 @@
         }
       }
     },
+    "/ui/api/filters": {
+      "get": {
+        "operationId": "listSavedFilters",
+        "summary": "Saved filters of the file list",
+        "description": "The filters Mike saved in the web file list, oldest first. Only the filters: apply one yourself to `GET /ui/api/documents`. The tablet does not know them. Read-only, cheap.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The filters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filters": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SavedFilter"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "filters": [
+                    {
+                      "id": "0b6f0c1c-5a5e-4c59-8f0e-3c1a7a3f2b11",
+                      "name": "Security, unread",
+                      "folderId": "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11",
+                      "status": "unread",
+                      "tags": [
+                        "security"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The filter file could not be read or written; nothing changed"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveFilter",
+        "summary": "Save a filter",
+        "description": "Saves a filter under a name, for every browser of the user. The same folder, status and tags again only change the name. At most 50. Changes no documents and does not reach the tablet.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "folderId": {
+                    "type": "string",
+                    "description": "The folder it filters, subfolders included; \"\" = My Files. May name a folder that is gone."
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "unread",
+                      "reading",
+                      "finished"
+                    ],
+                    "description": "\"\" = any. As in `reading` of `GET /ui/api/documents`: page 0 / in between / last page"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Normalised document tags; a document has to have all of them"
+                  }
+                }
+              },
+              "example": {
+                "name": "Security, unread",
+                "folderId": "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11",
+                "status": "unread",
+                "tags": [
+                  "security"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedFilter"
+                },
+                "example": {
+                  "id": "0b6f0c1c-5a5e-4c59-8f0e-3c1a7a3f2b11",
+                  "name": "Security, unread",
+                  "folderId": "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11",
+                  "status": "unread",
+                  "tags": [
+                    "security"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name, an unknown status, neither status nor tag, or 50 saved already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "a filter needs a status or a tag"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The filter file could not be read or written; nothing changed"
+          }
+        }
+      }
+    },
+    "/ui/api/filters/{filterid}": {
+      "delete": {
+        "operationId": "deleteFilter",
+        "summary": "Remove a saved filter",
+        "description": "Removes the saved filter only; the documents stay as they are.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filterid",
+            "in": "path",
+            "required": true,
+            "description": "`id` of the saved filter",
+            "schema": {
+              "type": "string"
+            },
+            "example": "0b6f0c1c-5a5e-4c59-8f0e-3c1a7a3f2b11"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such filter"
+          },
+          "500": {
+            "description": "The filter file could not be read or written; nothing changed"
+          }
+        }
+      }
+    },
     "/ui/api/documents/upload": {
       "post": {
         "operationId": "uploadDocuments",
@@ -11747,6 +11990,55 @@
             "format": "date-time",
             "description": "When that page was shown (UTC); absent for none"
           }
+        }
+      },
+      "SavedFilter": {
+        "type": "object",
+        "description": "A named filter of the web file list",
+        "required": [
+          "id",
+          "name",
+          "folderId",
+          "status",
+          "tags"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "folderId": {
+            "type": "string",
+            "description": "The folder it filters, subfolders included; \"\" = My Files. May name a folder that is gone."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "",
+              "unread",
+              "reading",
+              "finished"
+            ],
+            "description": "\"\" = any. As in `reading` of `GET /ui/api/documents`: page 0 / in between / last page"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Normalised document tags; a document has to have all of them"
+          }
+        },
+        "example": {
+          "id": "0b6f0c1c-5a5e-4c59-8f0e-3c1a7a3f2b11",
+          "name": "Security, unread",
+          "folderId": "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11",
+          "status": "unread",
+          "tags": [
+            "security"
+          ]
         }
       }
     },

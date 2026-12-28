@@ -284,6 +284,26 @@ code {
   font-weight: normal;
 }
 
+// Several files of one series ("Week of ...") as one row, and the files under it
+.filelist .filelist-series {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  .filelist-name { font-weight: 600; }
+  small { grid-column: 1 / -1; color: #adb5bd; }
+}
+.filelist .filelist-item.in-series {
+  margin-left: 20px;
+  border-left: 2px solid #495057;
+}
+
 // Under a file's name: reading progress and tags
 .doc-facts {
   display: flex;
@@ -324,6 +344,20 @@ code {
     &:hover { background-color: rgba(255, 255, 255, .1); }
     &[aria-pressed="true"] { border-color: $select; background-color: $select-bar; color: #fff; }
   }
+}
+.file-filter.saved button {
+  svg { width: 12px; margin-bottom: 3px; color: #e8c35a; }
+  &.gone { border-style: dashed; color: #adb5bd; }
+}
+.file-filter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 4px 8px 0;
+  color: #adb5bd;
+  button { min-height: 40px; padding: 0 4px; border: 0; background: none; color: #bcd0ff; svg { margin-bottom: 3px; } }
+  button:hover { text-decoration: underline; }
 }
 .file-filter-none {
   padding: 24px 8px;

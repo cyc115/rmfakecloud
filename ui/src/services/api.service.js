@@ -156,6 +156,19 @@ class ApiServices {
       throw new Error((d && d.error) || r.statusText || `HTTP ${r.status}`);
     });
   }
+  // saved filters of the file list: [{id, name, folderId, status, tags}], folderId "" = My Files
+  filtersCall(method, path, body) {
+    return fetch(`${constants.ROOT_URL}/filters${path}`, { method, headers: this.header(), body: body && JSON.stringify(body) }).then(async (r) => {
+      if (r.ok) return r.json().catch(() => null);
+      if (r.status === 401) handleError(r);
+      const d = await r.json().catch(() => null);
+      throw new Error((d && d.error) || r.statusText || `HTTP ${r.status}`);
+    });
+  }
+  getFilters() { return this.filtersCall("GET", "").then((r) => r?.filters || []); }
+  saveFilter(filter) { return this.filtersCall("POST", "", filter); }
+  deleteFilter(id) { return this.filtersCall("DELETE", `/${id}`); }
+
   // move documents and folders, all or none: parentId "" = My Files, "trash" = Trash
   moveDocuments(ids, parentId) {
     return this.documentsCall("POST", "/move", { ids, parentId });

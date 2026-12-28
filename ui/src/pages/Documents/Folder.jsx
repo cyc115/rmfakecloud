@@ -13,22 +13,22 @@ import styles from "./Documents.module.scss"
 
 import Upload from "./Upload"
 import FileList from "./FileList";
-import FilterBar from "./FilterBar";
+import FilterBar, { SavedFilters } from "./FilterBar";
 import NameTag from "../../components/NameTag"
-import { MoveSheet, PurgeSheet, RenameSheet, TagSheet } from "./FileSheets";
-import { NO_FILTER, docsUnder, isFiltering, matchesFilter, restoreMoves } from "./fileOps";
+import { FilterSheet, GoneFilterSheet, MoveSheet, PurgeSheet, RenameSheet, TagSheet } from "./FileSheets";
+import { NO_FILTER, docsUnder, filterText, isFiltering, matchesFilter, restoreMoves, sameFilter } from "./fileOps";
 import { parentIdOf } from "./move";
 import { findPseudoNode } from "./pseudoTree";
 
 // Folder one folder: its toolbar and file list. Ticking files swaps the
 // toolbar for the selection bar; ops (index.jsx) does the changes. A filter
 // lists the matching documents of the folder and its subfolders instead.
-export default function Folder({ selection, onSelect, onUpdate, entries, index, ops, filter, onFilter }) {
+export default function Folder({ selection, onSelect, onUpdate, entries, index, ops, filter, onFilter, filters, openSeries, onOpenSeries }) {
   const [listStyle, setListStyle] = useState("list");
   const [folderName, setFolderName] = useState("");
   const [showCreateFileModal, setShowCreateFolder] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
-  const [sheet, setSheet] = useState(null); // move | tag | rename | purge | {restore: ids}
+  const [sheet, setSheet] = useState(null); // move | tag | rename | purge | filter | {restore: ids} | {gone: a saved filter}
   const [busy, setBusy] = useState(false);
   const isMobile = useIsMobile();
 
@@ -66,6 +66,13 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
+  // the box of a series: all of it, or none when all is ticked
+  const handleSelectSeries = (ids) => {
+    setSelectedIds((prev) => {
+      const rest = prev.filter((x) => !ids.includes(x));
+      return prev.length - rest.length === ids.length ? rest : [...rest, ...ids];
+    });
+  };
 
   // this should generally not happen, but just in case
   if (!folder) {
@@ -78,6 +85,8 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
     const at = index.get(item.id)?.parentId;
     return at !== folder.id && `in ${index.get(at)?.item.name}`;
   };
+  const savedAs = filters.saved.find((f) => (f.folderId || "root") === folder.id && sameFilter(f, filter));
+  const removeFilter = () => filters.remove(savedAs.id).catch((e) => toast.error(`Could not remove the filter: ${e.message || e}`));
   const all = n > 0 && n === items.length;
   const taggable = selectedIds.filter((id) => !index.get(id)?.item.isFolder);
   const selectAll = () => setSelectedIds(all ? [] : items.map((c) => c.id));
@@ -149,7 +158,14 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
       )}
 
       {!inTrash && !isMobile && <Upload filesUploaded={onUpdate} uploadFolder={selection.id} />}
-      {!inTrash && <FilterBar items={docs.map((d) => d.data)} filter={filter} onChange={onFilter} />}
+      {!inTrash && (
+        <SavedFilters saved={filters.saved} index={index} folderId={folder.id} filter={filter}
+          onOpen={(f, on) => (on ? onFilter(NO_FILTER) : filters.open(f))} onGone={(f) => setSheet({ gone: f })} />
+      )}
+      {!inTrash && (
+        <FilterBar items={docs.map((d) => d.data)} filter={filter} onChange={onFilter}
+          savedAs={savedAs} onSave={() => setSheet("filter")} onRemove={removeFilter} />
+      )}
       <FileList
         listStyle={listStyle}
         files={items}
@@ -157,6 +173,10 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
         onSelect={isMobile && n > 0 ? (file) => handleSelectItem(file.id) : onSelect}
         selectedIds={selectedIds}
         onSelectItem={handleSelectItem}
+        onSelectSeries={handleSelectSeries}
+        scopeOf={(node) => index.get(node.id)?.parentId}
+        openSeries={openSeries}
+        onOpenSeries={onOpenSeries}
         allSelected={all}
         onSelectAll={selectAll}
         onMove={ops.drop}
@@ -180,6 +200,15 @@ export default function Folder({ selection, onSelect, onUpdate, entries, index, 
       {sheet === "rename" && n === 1 && (
         <RenameSheet name={index.get(selectedIds[0])?.item.name || ""} onClose={() => setSheet(null)}
           onRename={async (name) => { await ops.rename(selectedIds[0], name); finish(); }} />
+      )}
+      {sheet === "filter" && (
+        <FilterSheet title={savedAs ? "Rename filter" : "Save filter"} onClose={() => setSheet(null)}
+          name={savedAs?.name || filterText(filter)} detail={`${filterText(filter)} in ${folder.data.name}, subfolders included`}
+          onSave={async (name) => { await filters.save({ name, folderId: parentIdOf(folder.id), ...filter }); setSheet(null); }} />
+      )}
+      {sheet?.gone && (
+        <GoneFilterSheet name={sheet.gone.name} onClose={() => setSheet(null)}
+          onRemove={async () => { await filters.remove(sheet.gone.id); setSheet(null); }} />
       )}
       {sheet === "purge" && (
         <PurgeSheet count={n} onClose={() => setSheet(null)} onPurge={async () => { await ops.purge(selectedIds); finish(); }} />

@@ -25,6 +25,9 @@ export default function DocumentList() {
   const [showSearch, setShowSearch] = useState(false);
   const [undo, setUndo] = useState(null); // {text, moves}: the last move, for the Undo bar
   const [filter, setFilter] = useState(NO_FILTER); // of the folder shown; kept while one of its files is open
+  const nextFilter = useRef(null); // the filter a folder is opened with
+  const [saved, setSaved] = useState([]); // filters
+  const [openSeries, setOpenSeries] = useState({}); // series rows unfolded, in any folder
   const [entries, setEntries] = useState([])
   const [initialSelectionSet, setInitialSelectionSet] = useState(false);
   const [treeHeight, setTreeHeight] = useState(700);
@@ -59,8 +62,9 @@ export default function DocumentList() {
     wasFile.current = !!selected.isLeaf;
     if (!selected.isLeaf && lastFolderId.current !== selected.id) {
       lastFolderId.current = selected.id;
-      setFilter(NO_FILTER);
+      setFilter(nextFilter.current || NO_FILTER);
     }
+    nextFilter.current = null;
     if (!back) return undefined;
     const t = setTimeout(onUpdate, 1000);
     return () => clearTimeout(t);
@@ -185,6 +189,20 @@ export default function DocumentList() {
     },
   };
 
+  const loadFilters = () => apiservice.getFilters().then(setSaved).catch((e) => toast.error(`Could not load the saved filters: ${e.message || e}`));
+  useEffect(() => { loadFilters(); }, []);
+  const filters = {
+    saved,
+    open: ({ folderId, status, tags }) => {
+      const id = folderId || "root";
+      if (id === selected?.id) { setFilter({ status, tags }); return; }
+      nextFilter.current = { status, tags };
+      onSelect(findPseudoNode(entries, id));
+    },
+    save: async (f) => { await apiservice.saveFilter(f); await loadFilters(); },
+    remove: async (id) => { await apiservice.deleteFilter(id); await loadFilters(); },
+  };
+
   const onUndo = async () => {
     const { moves } = undo;
     setUndo(null);
@@ -305,7 +323,7 @@ export default function DocumentList() {
           <Col md={8} className={styles.col}>
             <div className={styles.pane}>
               {selected && selected.isLeaf && <File key={selected.id} file={selected} onSelect={onSelect} />}
-              {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} entries={entries} index={index} ops={ops} filter={filter} onFilter={setFilter} />}
+              {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} entries={entries} index={index} ops={ops} filter={filter} onFilter={setFilter} filters={filters} openSeries={openSeries} onOpenSeries={setOpenSeries} />}
             </div>
           </Col>
         </Row>
