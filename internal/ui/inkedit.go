@@ -29,7 +29,11 @@ var inkEditIDRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 var inkEditPageRe = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
 
 func (app *ReactAppWrapper) registerInkEditRoutes(g *gin.RouterGroup) {
+	// may this document be written on
+	g.GET("edit/docs/:docid", app.inkEdit(docLevel))
 	g.GET("edit/docs/:docid/pages/:n", app.inkEdit(""))
+	// the page without pen strokes, as a one-page PDF (application/pdf)
+	g.GET("edit/docs/:docid/pages/:n/base.pdf", app.inkEdit("/base.pdf"))
 	g.POST("edit/docs/:docid/pages/:n", app.inkEdit(""))
 	g.POST("edit/docs/:docid/pages/:n/undo", app.inkEdit("/undo"))
 	g.GET("edit/docs/:docid/thumbs/:n", app.inkEdit(".png"))

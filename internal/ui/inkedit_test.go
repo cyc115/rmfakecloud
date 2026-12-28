@@ -130,3 +130,70 @@ func TestInkEditNeedsALoginAndValidIDs(t *testing.T) {
 		t.Fatalf("no rm-pages: %d", code)
 	}
 }
+
+func TestInkEditDocAndBasePDF(t *testing.T) {
+	a := newAOAPI(t)
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/api/edit/docs/pdf-1/pages/2/base.pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			w.Write([]byte("%PDF-1.7\x00\xff"))
+		case "/api/edit/docs/pdf-1":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"editable":true}`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":"no such page"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	a.cfg.RMPagesURL = srv.URL
+	tok := a.token("mike", true)
+	get := func(path string, login bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/ui/api/edit/docs/"+path, nil)
+		if login {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: tok})
+		}
+		w := httptest.NewRecorder()
+		a.router.ServeHTTP(w, req)
+		return w
+	}
+	for _, c := range []struct {
+		path     string
+		login    bool
+		code     int
+		ct, body string
+	}{
+		{"pdf-1", true, 200, "application/json", `{"editable":true}`},
+		{"pdf-1/pages/2/base.pdf", true, 200, "application/pdf", "%PDF-1.7\x00\xff"},
+		{"pdf-1/pages/9/base.pdf", true, 404, "application/json", `{"error":"no such page"}`},
+		{"pdf-1", false, 401, "", ""},
+		{"pdf-1/pages/2/base.pdf", false, 401, "", ""},
+		{"a.b", true, 400, "", ""},
+		{"a.b/pages/2/base.pdf", true, 400, "", ""},
+		{"pdf-1/pages/0/base.pdf", true, 400, "", ""},
+	} {
+		w := get(c.path, c.login)
+		if w.Code != c.code || (c.ct != "" && (w.Header().Get("Content-Type") != c.ct || w.Body.String() != c.body ||
+			w.Header().Get("Cache-Control") != "no-store")) {
+			t.Errorf("%s: %d %v %q", c.path, w.Code, w.Header(), w.Body.String())
+		}
+	}
+	want := []string{"GET /api/edit/docs/pdf-1?user=mike", "GET /api/edit/docs/pdf-1/pages/2/base.pdf?user=mike",
+		"GET /api/edit/docs/pdf-1/pages/9/base.pdf?user=mike"}
+	if len(got) != len(want) {
+		t.Fatalf("forwarded: %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("forwarded %q, want %q", got[i], want[i])
+		}
+	}
+	a.cfg.RMPagesURL = ""
+	if w := get("pdf-1", true); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("no rm-pages: %d", w.Code)
+	}
+}
