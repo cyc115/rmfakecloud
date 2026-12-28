@@ -469,9 +469,15 @@ export function mountInkEditor(root, opts) {
     const at1 = pg.getViewport({ scale: 1 });
     // one PDF point = one page unit; a longer page grew downwards (its ink says so if not)
     if (isPdf) {
-      sized = true;
-      pdfBox = { x: -at1.width * PDF_UNITS / 2, y: 0, w: at1.width * PDF_UNITS, h: at1.height * PDF_UNITS };
+      // a page inserted into the PDF is a notebook page: in the document's own PDF it comes in the
+      // tablet's units (blank, 1404 pt wide) or smaller (written on). A PDF made for the tablet may have
+      // that size too, so its size on the page is known only once rm-pages says it (geom)
+      sized = !!(view && view.geom) || Math.abs(at1.width - PW) > 1;
+      const u = Math.abs(at1.width - PW * 72 / 226) < 0.5 ? 226 / 72 : PDF_UNITS;
+      pdfBox = { x: -at1.width * u / 2, y: 0, w: at1.width * u, h: at1.height * u };
       if (!(view && view.geom) && setBox(pdfBox)) { drawBg(k); return; }
+      // an inserted page grown to one side only: its own image (base.pdf) comes right after, at this shape
+      if (view && view.geom && !clean && Math.abs(at1.width / at1.height - box.w / box.h) > 0.02) return;
     } else if (at1.width >= PW - 1) {
       pdfBox = { x: at1.width > PW + 2 ? -at1.width / 2 : -OX, y: 0, w: at1.width, h: at1.height };
       if (setBox(pdfBox)) { drawBg(k); return; }  // again, at the new size
