@@ -262,6 +262,9 @@ func (app *ReactAppWrapper) listDocuments(c *gin.Context) {
 		return
 	}
 	app.addTrashedFrom(uid, tree)
+	if _, ok := backend.(*backend15); ok {
+		app.addDocFacts(uid, tree)
+	}
 	c.JSON(http.StatusOK, tree)
 }
 func (app *ReactAppWrapper) getDocument(c *gin.Context) {

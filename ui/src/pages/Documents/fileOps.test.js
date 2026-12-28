@@ -1,7 +1,7 @@
 // Run: cd ui && npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { folderRows, indexTree, itemsText, restoreMoves, rulesForTag, tagCounts, undoMoves } from "./fileOps.js";
+import { NO_FILTER, docsUnder, filterChoices, folderRows, indexTree, itemsText, matchesFilter, readingPercent, readingState, restoreMoves, rulesForTag, tagCounts, undoMoves } from "./fileOps.js";
 
 const entries = [
   { id: "root", name: "My Files", isFolder: true, children: [
@@ -67,4 +67,37 @@ test("rulesForTag finds live rules by any spelling, and none when automation is 
 test("itemsText", () => {
   assert.equal(itemsText(1), "1 item");
   assert.equal(itemsText(3), "3 items");
+});
+
+const doc = (id, page, pages, ...tags) => ({ id, name: id, reading: { page, pages }, ...(tags.length ? { tags } : {}) });
+const shelf = [doc("a", 0, 0, "Paper"), doc("b", 1, 300, "paper", "AI"), doc("c", 10, 10, "ai"), { id: "nb", name: "nb" }, doc("e", 5, 10)];
+
+test("readingState and readingPercent", () => {
+  assert.deepEqual(shelf.map(readingState), ["unread", "reading", "finished", null, "reading"]);
+  assert.equal(readingPercent({ page: 1, pages: 300 }), 1);
+  assert.equal(readingPercent({ page: 299, pages: 300 }), 99);
+});
+
+test("matchesFilter wants the state and every tag", () => {
+  const ids = (f) => shelf.filter((d) => matchesFilter(d, { ...NO_FILTER, ...f })).map((d) => d.id);
+  assert.equal(ids({}).length, 5);
+  assert.deepEqual(ids({ status: "reading" }), ["b", "e"]);
+  assert.deepEqual(ids({ tags: ["paper", "ai"] }), ["b"]);
+  assert.deepEqual(ids({ status: "finished", tags: ["paper"] }), []);
+});
+
+test("filterChoices counts what a tap would show, and keeps a choice that is on", () => {
+  assert.deepEqual(filterChoices(shelf, NO_FILTER), { total: 5,
+    statuses: [{ status: "unread", count: 1 }, { status: "reading", count: 2 }, { status: "finished", count: 1 }],
+    tags: [{ key: "ai", tag: "AI", count: 2 }, { key: "paper", tag: "Paper", count: 2 }] });
+  const f = filterChoices(shelf, { status: "finished", tags: ["paper"] });
+  assert.deepEqual(f.statuses.map((s) => [s.status, s.count]), [["unread", 1], ["reading", 1], ["finished", 0]]);
+  assert.deepEqual(f.tags.map((t) => [t.key, t.count]), [["paper", 0]]);
+  assert.deepEqual(filterChoices([{ id: "nb" }], NO_FILTER), { total: 1, statuses: [], tags: [] });
+});
+
+test("docsUnder finds documents in subfolders", () => {
+  const leaf = (id) => ({ id, isLeaf: true });
+  assert.deepEqual(docsUnder({ children: [leaf("x"), { children: [leaf("y"), { children: [] }] }] }).map((d) => d.id), ["x", "y"]);
+  assert.deepEqual(docsUnder(null), []);
 });

@@ -206,8 +206,20 @@ type Document struct {
 	DocumentType string    `json:"type"` //notebook, pdf, epub
 	LastModified time.Time `json:"lastModified"`
 	Size         int64     `json:"size"`
+	// Tags the document's own tags, as the tablet spells them
+	Tags []string `json:"tags,omitempty"`
+	// Reading how far a PDF or EPUB was read; absent for notebooks, and when
+	// an opened one has no page count
+	Reading *Reading `json:"reading,omitempty"`
 	// TrashedFrom as Directory.TrashedFrom
 	TrashedFrom *string `json:"trashedFrom,omitempty"`
+}
+
+// Reading the page a document was left at
+type Reading struct {
+	// Page 1-based; 0 = never opened
+	Page  int `json:"page"`
+	Pages int `json:"pages"`
 }
 
 // DocumentList is a list of documents

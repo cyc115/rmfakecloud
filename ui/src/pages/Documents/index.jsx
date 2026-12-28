@@ -7,7 +7,7 @@ import File from "./File";
 import Folder from "./Folder";
 import { findPseudoNode } from "./pseudoTree";
 import { canDrop, parentIdOf } from "./move";
-import { indexTree, itemsText, undoMoves } from "./fileOps";
+import { NO_FILTER, indexTree, itemsText, undoMoves } from "./fileOps";
 import Navbar from 'react-bootstrap/Navbar';
 import { BsSearch, BsFolder2Open } from "react-icons/bs";
 import Form from 'react-bootstrap/Form';
@@ -24,6 +24,7 @@ export default function DocumentList() {
   const [term, setTerm] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [undo, setUndo] = useState(null); // {text, moves}: the last move, for the Undo bar
+  const [filter, setFilter] = useState(NO_FILTER); // of the folder shown; kept while one of its files is open
   const [entries, setEntries] = useState([])
   const [initialSelectionSet, setInitialSelectionSet] = useState(false);
   const [treeHeight, setTreeHeight] = useState(700);
@@ -47,6 +48,23 @@ export default function DocumentList() {
   useEffect(() => {
     lastSelectedId.current = selected?.id || null;
   }, [selected]);
+
+  // another folder starts unfiltered; a file that was read or tagged has new
+  // facts in the list, once its viewer has saved the page it closed on
+  const lastFolderId = useRef(null);
+  const wasFile = useRef(false);
+  useEffect(() => {
+    if (!selected) return undefined;
+    const back = wasFile.current && !selected.isLeaf;
+    wasFile.current = !!selected.isLeaf;
+    if (!selected.isLeaf && lastFolderId.current !== selected.id) {
+      lastFolderId.current = selected.id;
+      setFilter(NO_FILTER);
+    }
+    if (!back) return undefined;
+    const t = setTimeout(onUpdate, 1000);
+    return () => clearTimeout(t);
+  }, [selected?.id]);
 
   useEffect(() => {
     if (lastSelectedId.current && treeRef.current && typeof treeRef.current.get === 'function') {
@@ -287,7 +305,7 @@ export default function DocumentList() {
           <Col md={8} className={styles.col}>
             <div className={styles.pane}>
               {selected && selected.isLeaf && <File key={selected.id} file={selected} onSelect={onSelect} />}
-              {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} entries={entries} index={index} ops={ops} />}
+              {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} entries={entries} index={index} ops={ops} filter={filter} onFilter={setFilter} />}
             </div>
           </Col>
         </Row>

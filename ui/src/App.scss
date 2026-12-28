@@ -278,10 +278,56 @@ code {
   cursor: pointer;
 }
 .filelist .filelist-item.ticked { background-color: $select-row; }
-.filelist-from {
+.filelist-note {
   display: block;
   color: $foreground2;
   font-weight: normal;
+}
+
+// Under a file's name: reading progress and tags
+.doc-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+  color: $foreground2;
+  font-size: .8rem;
+  font-weight: normal;
+
+  .unread { color: #adb5bd; }
+  .finished { color: #8fd19e; }
+  .reading { display: inline-flex; align-items: center; gap: 6px; }
+  .reading i { width: 48px; height: 4px; border-radius: 2px; overflow: hidden; background-color: #495057; }
+  .reading b { display: block; height: 100%; background-color: $select; }
+  .tag { padding: 0 8px; border-radius: 9px; background-color: #3a4047; overflow-wrap: anywhere; }
+}
+
+.file-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 0;
+
+  button {
+    flex: none;
+    max-width: 100%;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid #6c757d;
+    border-radius: 18px;
+    background: none;
+    color: $foreground1;
+    overflow-wrap: anywhere;
+
+    small { opacity: .75; }
+    &:hover { background-color: rgba(255, 255, 255, .1); }
+    &[aria-pressed="true"] { border-color: $select; background-color: $select-bar; color: #fff; }
+  }
+}
+.file-filter-none {
+  padding: 24px 8px;
+  button { min-height: 44px; border: 0; background: none; color: #bcd0ff; }
 }
 
 // The bar above the files: the folder's buttons, or what is selected. Both are
@@ -449,6 +495,15 @@ code {
 }
 
 @media (max-width: 767.98px) {
+  // one row, swiped sideways
+  .file-filter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 10px 8px 0;
+    scrollbar-width: none;
+    button { min-height: 40px; white-space: nowrap; }
+  }
+
   // above the action bar, never over it
   body:has(.file-pane.selecting) .undo-bar { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
 

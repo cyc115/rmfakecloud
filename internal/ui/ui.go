@@ -89,6 +89,8 @@ type ReactAppWrapper struct {
 	pageWatch     *pagewatch.Service
 	// blobs the sync15 tree and blobs, read by the page-tags endpoint
 	blobs renderSource
+	// facts tags and page counts of the file list
+	facts factsCache
 }
 
 // hack for serving index.html on /
