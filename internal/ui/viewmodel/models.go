@@ -194,6 +194,9 @@ type Directory struct {
 	Entries      []Entry   `json:"children"`
 	LastModified time.Time `json:"lastModified"`
 	IsFolder     bool      `json:"isFolder"`
+	// TrashedFrom of an item in the Trash: the folder it was in ("" = My
+	// files); absent when that is not known or the folder is gone
+	TrashedFrom *string `json:"trashedFrom,omitempty"`
 }
 
 // Document is a single document
@@ -203,6 +206,8 @@ type Document struct {
 	DocumentType string    `json:"type"` //notebook, pdf, epub
 	LastModified time.Time `json:"lastModified"`
 	Size         int64     `json:"size"`
+	// TrashedFrom as Directory.TrashedFrom
+	TrashedFrom *string `json:"trashedFrom,omitempty"`
 }
 
 // DocumentList is a list of documents

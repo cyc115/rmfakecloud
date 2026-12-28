@@ -70,7 +70,9 @@ func newAOAPI(t *testing.T) *aoAPI {
 		t.Fatal(err)
 	}
 	cfg.AutomationAPIToken, cfg.AutomationAPIUser = apiToken, "mike"
-	app := &ReactAppWrapper{cfg: cfg, organizer: autoorganize.NewService(storage, hub.NewHub(), 0), blobs: storage, userStorer: storage}
+	h := hub.NewHub()
+	app := &ReactAppWrapper{cfg: cfg, organizer: autoorganize.NewService(storage, h, 0), blobs: storage, userStorer: storage,
+		backends: map[common.SyncVersion]backend{common.Sync15: &backend15{blobHandler: storage, h: h}}}
 	router := gin.New()
 	router.GET("/openapi.json", serveOpenAPI)
 	router.GET("/tag-help", app.tagHelp)

@@ -2697,7 +2697,7 @@
       "get": {
         "operationId": "listDocuments",
         "summary": "Whole document tree (folders, notebooks, PDFs)",
-        "description": "Every folder and document of the user as a tree: `Entries` is My files, `Trash` the Trash. Use it to resolve a name or path to an id (e.g. `Notebooks / inbox`, Mike's personal daily notebook, is `7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5`). Names only, no contents or page lists; page ids come from `GET /ui/api/documents/{docid}/tags`. Read-only, fast (cached tree).",
+        "description": "Every folder and document of the user as a tree: `Entries` is My files, `Trash` the Trash. Use it to resolve a name or path to an id (e.g. `Notebooks / inbox`, Mike's personal daily notebook, is `7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5`). Names only, no contents or page lists; page ids come from `GET /ui/api/documents/{docid}/tags`. Read-only, fast (cached tree). An item in the Trash has `trashedFrom`, the id of the folder it came from (`\"\"` = My files), when the move was made through this API and the folder still exists.",
         "tags": [
           "documents"
         ],
@@ -2959,8 +2959,8 @@
       },
       "delete": {
         "operationId": "deleteDocument",
-        "summary": "Trash a document (token) or remove it outright (web login)",
-        "description": "With the AUTOMATION_API_TOKEN this moves the document or folder to the Trash (restorable from the tablet), notifies the tablet to sync, and answers `{\"trashed\": id}`: an agent's delete is always recoverable. With a web login it is the upstream behaviour, **destructive**: the entry is removed from the sync tree outright, not to the Trash, no sync notification is sent, blobs stay on disk unreferenced; it answers 200 even on most failures, so verify with `GET /ui/api/documents`. Never empty the Trash or hard-delete without Mike's OK.",
+        "summary": "Move a document or folder to the Trash",
+        "description": "Moves the document or folder to the Trash, notifies the tablet to sync, and answers `{\"trashed\": id}`. The same for a web login and the AUTOMATION_API_TOKEN: always recoverable, from the web file list or the tablet. Deleting for good is `POST /ui/api/documents/purge`, web login only.",
         "tags": [
           "documents"
         ],
@@ -2977,7 +2977,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Trashed (token) or removed (web login)",
+            "description": "Moved to the Trash",
             "content": {
               "application/json": {
                 "schema": {
@@ -2995,14 +2995,14 @@
             }
           },
           "400": {
-            "description": "Removal failed",
+            "description": "Unknown id or the move failed",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
                 "example": {
-                  "error": "missing or incorrect token"
+                  "error": "not found"
                 }
               }
             }
@@ -3225,6 +3225,352 @@
                 "file": [
                   "<paper.pdf bytes>"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/documents/move": {
+      "post": {
+        "operationId": "moveDocuments",
+        "summary": "Move several documents and folders at once",
+        "description": "Moves every item in `ids` into `parentId`: `\"\"` = My files, `trash` = the Trash (restorable), else a folder id. One commit and one tablet sync, all or nothing: an unknown id, a missing folder or a folder moved into itself answers 400 and moves nothing. Names are kept; items already there are left alone. The folder a trashed item came from is remembered and shown as `trashedFrom` in `GET /ui/api/documents`; restore by moving it back there. Writes Mike's library.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids",
+                  "parentId"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "description": "Document or folder ids"
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "description": "\"\" = My files, `trash`, or a folder id"
+                  }
+                }
+              },
+              "example": {
+                "ids": [
+                  "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11",
+                  "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+                ],
+                "parentId": "trash"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moved": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "example": {
+                  "moved": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or the change was refused; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "cannot move there: no folder x"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/documents/purge": {
+      "post": {
+        "operationId": "purgeDocuments",
+        "summary": "Delete items of the Trash for good (web login only)",
+        "description": "**Destructive, cannot be undone.** Removes the items from the library for good, a folder with everything inside it. Each must be in the Trash, else 400 and nothing is deleted. Refused with 403 for the AUTOMATION_API_TOKEN: an agent's delete is always recoverable (`DELETE /ui/api/documents/{docid}`). The blobs stay on the server's disk, unreferenced. One commit and one tablet sync.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "description": "Document or folder ids"
+                  }
+                }
+              },
+              "example": {
+                "ids": [
+                  "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "purged": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "example": {
+                  "purged": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or the change was refused; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "cannot move there: no folder x"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Called with the API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the API token cannot delete for good"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/documents/tags": {
+      "post": {
+        "operationId": "editTagsOfDocuments",
+        "summary": "Read or change the document tags of several documents",
+        "description": "Adds and/or removes document tags (not page tags) on every document in `ids` and answers with the tags each has afterwards. Without `add` and `remove` it only reads. Tags match case- and space-insensitively; a blank tag answers 400. Documents that cannot be tagged (folders, unknown ids) are listed in `failed` with the reason, the others are written. A tag can start an automation rule: check `GET /ui/api/automation/rules` first (e.g. `delete` moves the document to the Trash). One tablet sync. Writes Mike's documents when `add` or `remove` is set.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "description": "Document or folder ids"
+                  },
+                  "add": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "remove": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "example": {
+                "ids": [
+                  "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11",
+                  "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+                ],
+                "add": [
+                  "security"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "docs": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "description": "Document id -> its document tags"
+                    },
+                    "failed": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Id -> why it was skipped"
+                    }
+                  }
+                },
+                "example": {
+                  "docs": {
+                    "3f2c6b1e-8a0d-4c1e-9a55-2f1b7c9d0e11": [
+                      "security",
+                      "Q3"
+                    ]
+                  },
+                  "failed": {
+                    "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5": "a folder has no tags"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or the change was refused; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "cannot move there: no folder x"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
               }
             }
           }
@@ -10985,6 +11331,10 @@
           "size": {
             "type": "integer",
             "description": "Bytes of all the document's blobs"
+          },
+          "trashedFrom": {
+            "type": "string",
+            "description": "Only on items in the Trash: the id of the folder it came from (\"\" = My files). Absent when unknown (trashed on the tablet or by a rule) or when that folder is gone."
           }
         }
       },

@@ -261,6 +261,34 @@ func (s *Service) EditTags(uid, docID, pageID string, add, remove []string) erro
 	return nil
 }
 
+// EditDocsTags adds and removes document tags on several documents, then tells
+// the tablet to sync once. Answers why each document that failed did; the
+// others are written. Waits for a running sweep.
+func (s *Service) EditDocsTags(uid string, docIDs, add, remove []string) (map[string]error, error) {
+	if err := s.checkSync15(uid); err != nil {
+		return nil, err
+	}
+	ul := s.loop(uid)
+	ul.sweepMu.Lock()
+	defer ul.sweepMu.Unlock()
+	failed, changed := map[string]error{}, false
+	for _, id := range docIDs {
+		tree, err := s.storage.GetCachedTree(uid)
+		if err == nil {
+			var ok bool
+			ok, err = editTags(tree, s.storage.BlobStorage(uid), id, "", add, remove, s.Now().UnixMilli())
+			changed = changed || ok
+		}
+		if err != nil {
+			failed[id] = err
+		}
+	}
+	if changed {
+		s.notifier.NotifySync(uid, SourceID)
+	}
+	return failed, nil
+}
+
 // ApplyPageTags adds known tags to a page (a handwritten #tag, found by
 // rm-pages) and tells the tablet to sync. Waits for a running sweep.
 func (s *Service) ApplyPageTags(uid, docID, pageID string, tags []string) ([]string, error) {

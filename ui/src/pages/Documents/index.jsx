@@ -1,12 +1,13 @@
 import DocumentTree from "./Tree";
 import apiservice from "../../services/api.service"
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useHistory } from "react-router-dom";
 import { Container, Row, Col } from "react-bootstrap";
 import File from "./File";
 import Folder from "./Folder";
 import { findPseudoNode } from "./pseudoTree";
-import { parentIdOf } from "./move";
+import { canDrop, parentIdOf } from "./move";
+import { indexTree, itemsText, undoMoves } from "./fileOps";
 import Navbar from 'react-bootstrap/Navbar';
 import { BsSearch, BsFolder2Open } from "react-icons/bs";
 import Form from 'react-bootstrap/Form';
@@ -22,7 +23,7 @@ export default function DocumentList() {
   const [selected, setSelected] = useState(null);
   const [term, setTerm] = useState("");
   const [showSearch, setShowSearch] = useState(false);
-  const [counter, setCounter] = useState(0);
+  const [undo, setUndo] = useState(null); // {text, moves}: the last move, for the Undo bar
   const [entries, setEntries] = useState([])
   const [initialSelectionSet, setInitialSelectionSet] = useState(false);
   const [treeHeight, setTreeHeight] = useState(700);
@@ -41,6 +42,7 @@ export default function DocumentList() {
   const treeContainerRef = useRef(null);
   const pageRef = useRef(null);
   const lastSelectedId = useRef(null);
+  const index = useMemo(() => indexTree(entries), [entries]);
 
   useEffect(() => {
     lastSelectedId.current = selected?.id || null;
@@ -48,7 +50,8 @@ export default function DocumentList() {
 
   useEffect(() => {
     if (lastSelectedId.current && treeRef.current && typeof treeRef.current.get === 'function') {
-      const node = treeRef.current.get(lastSelectedId.current);
+      // a folder inside a closed one has no tree node: build it, or the list would stay as it was
+      const node = treeRef.current.get(lastSelectedId.current) || findPseudoNode(entries, lastSelectedId.current);
       if (node && node !== selected) {
         setSelected(node);
       }
@@ -106,28 +109,79 @@ export default function DocumentList() {
     }
   }, [treeVisible, treeHeight]);
 
-  const onUpdate = () => {
-    setCounter(prev => prev+1);
+  const loadDocs = async () => {
+    const { Trash, Entries } = (await apiservice.listDocument()) ?? {}
+    setEntries([
+      { id: "root", name: "My Files", isFolder: true, icon: "device", children: Entries ?? [] },
+      { id: "trash", name: "Trash", isFolder: true, icon: "trash", children: Trash ?? [] },
+    ]);
+  };
+  const onUpdate = () => loadDocs().catch(e => toast.error(`Could not load the files: ${e.message || e}`));
+
+  // an item with its parent, for the drop checks; the tree has nodes of open folders only
+  const findNode = (id) => {
+    const at = index.get(id);
+    return at && { id, data: at.item, parent: { id: at.parentId } };
   };
 
-  // the tree node of an id (react-arborist), for drop checks
-  const findNode = (id) => (treeRef.current && typeof treeRef.current.get === "function" ? treeRef.current.get(id) : null);
-
-  // drag and drop: move ids into the target folder, one request each
-  const onMove = async (ids, target) => {
-    let moved = 0;
-    for (const id of ids) {
-      const name = findNode(id)?.data?.name || id;
+  // What the file list can do to items. Each change is one request, then the list reloads;
+  // a refused one rejects, and nothing has changed.
+  const ops = {
+    reload: onUpdate,
+    move: async (ids, toId, toName) => {
+      const back = undoMoves(index, ids);
+      await apiservice.moveDocuments(ids, parentIdOf(toId));
+      setUndo({ text: `${itemsText(ids.length)} moved to ${toName}`, moves: back });
+      await onUpdate();
+    },
+    // put trashed items back in their folders: [{ids, parentId}]
+    restore: async (moves) => {
+      const ids = moves.flatMap((m) => m.ids);
       try {
-        await apiservice.moveDocument(id, parentIdOf(target.id));
-        moved++;
-      } catch (e) {
-        toast.error(`Could not move ${name}: ${e.message || e}`);
+        for (const m of moves) await apiservice.moveDocuments(m.ids, m.parentId);
+        setUndo({ text: `${itemsText(ids.length)} restored`, moves: [{ ids, parentId: "trash" }] });
+      } finally {
+        await onUpdate();
       }
+    },
+    rename: async (id, name) => {
+      await apiservice.renameDocument(id, name, parentIdOf(index.get(id).parentId));
+      await onUpdate();
+    },
+    purge: async (ids) => {
+      await apiservice.purgeDocuments(ids);
+      setUndo(null);
+      toast.success(`Deleted ${itemsText(ids.length)} forever`);
+      await onUpdate();
+    },
+    // drag and drop onto a folder, of the list or of the tree
+    drop: (ids, target) => ops.move(ids, target.id, target.data?.name || target.id)
+      .catch((e) => toast.error(`Could not move: ${e.message || e}`)),
+    canDrop: (target, ids) => {
+      for (let id = target.id; id; id = index.get(id)?.parentId) if (ids.includes(id)) return false;
+      return canDrop(target, ids, findNode);
+    },
+    trashedFromName: (item) => {
+      const from = item.trashedFrom;
+      return typeof from === "string" ? index.get(from || "root")?.item.name : undefined;
+    },
+  };
+
+  const onUndo = async () => {
+    const { moves } = undo;
+    setUndo(null);
+    try {
+      for (const m of moves) await apiservice.moveDocuments(m.ids, m.parentId);
+    } catch (e) {
+      toast.error(`Undo failed: ${e.message || e}`);
     }
-    if (moved) toast.success(`Moved ${moved} item${moved > 1 ? "s" : ""} to ${target.data?.name || target.id}`);
     onUpdate();
   };
+  useEffect(() => {
+    if (!undo) return undefined;
+    const t = setTimeout(() => setUndo(null), 10000);
+    return () => clearTimeout(t);
+  }, [undo]);
 
   useEffect(() => {
     // Only auto-select first item if there's no itemId in URL
@@ -158,29 +212,7 @@ export default function DocumentList() {
     };
   }, []);
 
-	useEffect(() => {
-		const loadDocs = async () => {
-			const { Trash, Entries } = (await apiservice.listDocument()) ?? {}
-
-			const root = {
-				id: "root",
-				name: "My Files",
-				isFolder: true,
-				icon: "device",
-				children: Entries ?? [],
-			}
-			const trash = {
-				id: "trash",
-				name: "Trash",
-				isFolder: true,
-				icon: "trash",
-				children: Trash ?? [],
-			}
-			setEntries([root, trash]);
-		}
-
-		loadDocs().catch(e => toast.error(e));
-	},[counter])
+  useEffect(() => { onUpdate(); }, []);
 
   // Handle URL navigation: restore selection from URL parameter
   useEffect(() => {
@@ -249,16 +281,22 @@ export default function DocumentList() {
             </div>}
 
             <div ref={treeContainerRef} className={`${styles.treeContainer} ${treeVisible ? "" : "d-none"}`}>
-              <DocumentTree selection={selected} onSelect={onTreeSelect} treeRef={treeRef} term={term} entries={entries} height={treeHeight} onMove={onMove} findNode={findNode} />
+              <DocumentTree selection={selected} onSelect={onTreeSelect} treeRef={treeRef} term={term} entries={entries} height={treeHeight} onMove={ops.drop} canDrop={ops.canDrop} />
             </div>
           </Col>
           <Col md={8} className={styles.col}>
             <div className={styles.pane}>
               {selected && selected.isLeaf && <File key={selected.id} file={selected} onSelect={onSelect} />}
-              {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} counter={counter} onMove={onMove} findNode={findNode} />}
+              {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} entries={entries} index={index} ops={ops} />}
             </div>
           </Col>
         </Row>
+        {undo && (
+          <div className="undo-bar" role="status" data-testid="undo-bar">
+            <span>{undo.text}</span>
+            <button type="button" onClick={onUndo}>Undo</button>
+          </div>
+        )}
     </Container>
   );
 }
