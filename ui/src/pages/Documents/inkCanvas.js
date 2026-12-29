@@ -24,6 +24,7 @@
 import { Saver, afterSave, shiftPages } from "./inkEdit";
 import { swipeStep } from "./scrub";
 import { MIN_ROOM, NOTE_PITCH, PLAIN_PITCH, TEXT_MAX, onLine, ruledLines, textRows, textWidth, textXh } from "./handText";
+import { entryOf, pick as pickWords, pieces, startAt } from "./snapText";
 import { cacheForget, cacheGet, cachePut, viewKey } from "../../common/pageCache";
 import { dropSent, holdPage, keptKey, listKept, oneSave, readKept, saveBody, sendAll, unsaved, writeKept } from "./outbox";
 
@@ -105,7 +106,7 @@ const HTML = `
   <div data-r="opts" class="ie-pill" role="toolbar" aria-label="Pen options" hidden>
     <div class="ie-kinds" data-r="optsKinds"></div><span class="ie-psep" data-r="optsSep1"></span>
     <div class="ie-ths" data-r="optsSizes"></div><span class="ie-psep" data-r="optsSep2"></span>
-    <div class="ie-sws" data-r="optsColours"></div></div>
+    <div class="ie-sws" data-r="optsColours"></div><button class="ie-snap" data-r="optsSnap" hidden>Snap to text</button></div>
   <div data-r="scrim" hidden></div>
   <div data-r="menu" role="menu" hidden></div>
   <div data-r="dialog" role="dialog" aria-modal="true" hidden><b data-r="dlgTitle"></b><p data-r="dlgText"></p>
@@ -375,6 +376,12 @@ export function mountInkEditor(root, opts) {
   // --- drawing ------------------------------------------------------------------------------
   function drawSeg(ctx, s) {
     const p = s.p; if (p.length < 2) return;
+    if (s.k === "rect") {  // highlighted words: a flat band, the letters stay dark under it
+      ctx.globalAlpha = s.o; ctx.fillStyle = s.c; ctx.globalCompositeOperation = "multiply";
+      ctx.fillRect(p[0], p[1] - s.w / 2, p[2] - p[0], s.w);
+      ctx.globalCompositeOperation = "source-over";
+      return;
+    }
     ctx.globalAlpha = s.o; ctx.strokeStyle = s.c; ctx.lineWidth = Math.max(s.w, 0.8);
     ctx.beginPath(); ctx.moveTo(p[0], p[1]);
     if (p.length === 2) ctx.lineTo(p[0] + 0.01, p[1]);
@@ -393,6 +400,7 @@ export function mountInkEditor(root, opts) {
     const v = view || penInfo;  // before this page's ink lands: Mike's pen as the last page had it
     const pen = (v && v.pen) || { c: "rgb(0,0,0)", w: 3.6, o: 1 };
     const sty = (v && v.styles) || {};
+    if (st && st.g) { const h = sty.text || { c: "rgb(255,237,117)", o: 0.45 }; return { c: h.c, o: h.o, w: st.g.r[3], k: "rect" }; }
     const f = (st && st.s && sty.sizes && sty.sizes[st.s]) || ({ fine: 0.6, bold: 1.6 }[st && st.s] || 1);
     if (st && st.t === "highlighter") {
       const h = sty.highlighter || { c: "rgb(251,247,25)", w: 15, o: 0.3 };
@@ -439,8 +447,39 @@ export function mountInkEditor(root, opts) {
     for (const t of [...((v && v.sentTexts) || []), ...texts]) drawText(bctx, t);
     bctx.globalAlpha = 1;
     // the stroke being written stays on screen when the ink lands under it
-    if (cur && cur.p.length && isDraw(tool)) drawSeg(lctx, penSeg(xy(cur.p), cur.st));
+    if (cur && cur.p.length && isDraw(tool)) { if (cur.snap) drawSnap(); else drawSeg(lctx, penSeg(xy(cur.p), cur.st)); }
   }
+
+  // --- the highlighter on a PDF's text (snapText.js) ----------------------------------------
+  const texted = new Map();  // page id -> its lines ([] = none), or the promise of them
+  const snapping = () => isPdf && prefs.hl.snap !== false;
+  function wantText() {  // the page's words, once the highlighter may need them; without them it draws freehand
+    if (closed || tool !== "hl" || !snapping() || !view || !view.editable || texted.has(view.page_id)) return;
+    const id = view.page_id;
+    texted.set(id, getJSON(url() + "/text").then(({ r, j }) => {
+      if (r.ok && j.page_id === id && Array.isArray(j.lines)) texted.set(id, j.lines.filter((l) => l.w.length)); else texted.delete(id);
+    }).catch(() => { texted.delete(id); }));
+  }
+  function snap(x, y) {  // where the stroke has come to; true while it is on the text
+    if (cur.snap === undefined && tool === "hl" && snapping() && view) {
+      const lines = texted.get(view.page_id);
+      if (!Array.isArray(lines)) return false;  // on its way: it may still come before the pen lifts
+      const at = startAt(lines, cur.x0, cur.y0);
+      cur.snap = at === null ? null : { lines, at };
+    }
+    if (!cur.snap) return false;
+    cur.snap.to = [x, y];
+    return true;
+  }
+  const snapped = (rects) => pieces(pickWords(cur.snap.lines, cur.snap.at, [cur.x0, cur.y0], cur.snap.to), rects).map((g) => { const e = entryOf(g); return { ...e, seg: penSeg(xy(e.p), e.st) }; });
+  function drawSnap() {
+    lctx.save(); lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, live.width, live.height); lctx.restore();
+    for (const a of snapped()) drawSeg(lctx, a.seg);
+  }
+  // the words highlighted already, saved or not
+  const bands = () => [...view.strokes.filter((s) => !erased.has(s.id)).flatMap((s) => s.seg), ...added.map((a) => a.seg)]
+    .filter((g) => g.k === "rect").map((g) => [g.p[0], g.p[1] - g.w / 2, g.p[2] - g.p[0], g.w]);
+
   // the page image from the PDF (pdf.js), drawn once at the canvas's size; a newer call wins
   const needsImage = () => isPdf || !view || !!view.typed;
   async function drawBg(k) {
@@ -571,6 +610,7 @@ export function mountInkEditor(root, opts) {
     if (k >= 3 && Math.hypot(x - p[k - 3], y - p[k - 2]) < 0.8) return;
     p.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100, Math.round(pr * 1000) / 1000);
     if (!isDraw(tool)) return;
+    if (snap(x, y)) { drawSnap(); return; }
     // incremental: only the newest segment goes on the live canvas
     const pen = penSeg([], cur.st); lctx.globalAlpha = pen.o; lctx.strokeStyle = pen.c; lctx.lineWidth = pen.w;
     lctx.beginPath(); lctx.moveTo(k >= 3 ? p[k - 3] : x, k >= 3 ? p[k - 2] : y); lctx.lineTo(x + (k ? 0 : 0.01), y); lctx.stroke();
@@ -601,7 +641,8 @@ export function mountInkEditor(root, opts) {
     if (!cur || ev.pointerId !== cur.id) return;
     if (ev.pointerType === "pen") penAt = Date.now();
     let did = false;
-    if (isDraw(tool) && cur.p.length) { pushAdd([{ p: cur.p, st: cur.st, seg: penSeg(xy(cur.p), cur.st) }]); did = true; }
+    if (isDraw(tool) && cur.snap) { const list = snapped(bands()); if (list.length) { pushAdd(list); did = true; } }
+    else if (isDraw(tool) && cur.p.length) { pushAdd([{ p: cur.p, st: cur.st, seg: penSeg(xy(cur.p), cur.st) }]); did = true; }
     else if (tool === "erase" && cur.erasedNow.length) { undoStack.push({ kind: "erase", items: cur.erasedNow }); redoStack = []; did = true; }
     else if (tool === "check") did = taskMark(cur);
     cur = null;
@@ -851,6 +892,7 @@ export function mountInkEditor(root, opts) {
     if (t !== "read" && was === "read" && $("toast")) $("toast").style.opacity = "0";
     // a pen before the reading prefetch: fetch the strokes now
     if (t !== "read" && !view && !failedLoad && !loadingN && inkTimer) { clearTimeout(inkTimer); inkTimer = 0; load(); }
+    wantText();
     refreshButtons(); placeOpts(); idleStatus();
   }
   // the pen and highlighter buttons show their colour and width
@@ -888,7 +930,11 @@ export function mountInkEditor(root, opts) {
       zs.append(b);
     }
     const cs = $("optsColours"); cs.textContent = "";
-    cs.hidden = $("optsSep2").hidden = hl;
+    cs.hidden = hl; $("optsSep2").hidden = hl && !isPdf;
+    const sn = $("optsSnap"), on = snapping();
+    sn.hidden = !hl || !isPdf; sn.classList.toggle("on", on); sn.setAttribute("aria-pressed", String(on));
+    sn.title = on ? "The highlighter follows the printed words" : "The highlighter draws freehand";
+    sn.onclick = () => { prefs.hl.snap = !on; savePrefs(); wantText(); showOpts(t); };
     if (!hl) {
       // pen 1's black is your own tablet pen (same tool and width as the tablet strokes)
       for (const c of [DRAW[t] === 0 ? null : "black", "gray", "blue", "red", "green"]) {
@@ -1187,7 +1233,7 @@ export function mountInkEditor(root, opts) {
     offline = false;
     showView(j, true);
     cachePut(viewKey(docId, n), j);
-    wantBase();
+    wantBase(); wantText();
     // strokes written while the ink loaded: save them now
     if (changes() && view.editable && state !== "saving") touched();
     clearTimeout(aheadTimer); aheadTimer = setTimeout(fetchAhead, AHEAD_MS);

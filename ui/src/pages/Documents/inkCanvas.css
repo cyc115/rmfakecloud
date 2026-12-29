@@ -230,6 +230,8 @@
 .ink-ed [data-r="opts"] .ie-th.on { background: var(--well); box-shadow: inset 0 0 0 1.5px var(--sel); }
 .ink-ed [data-r="opts"] .ie-s i { width: 22px; height: 22px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 1px rgba(127,127,127,.45); }
 .ink-ed [data-r="opts"] .ie-s.on { box-shadow: 0 0 0 2px var(--fg); }
+.ink-ed [data-r="opts"] button.ie-snap { width: auto !important; padding: 0 12px; border-radius: 22px; font-size: 13px; white-space: nowrap; }
+.ink-ed [data-r="opts"] .ie-snap.on { background: var(--well); box-shadow: inset 0 0 0 1.5px var(--sel); }
 .ink-ed [data-r="opts"] button.on { color: var(--fg); }
 .ink-ed.phone [data-r="opts"] { left: 10px !important; right: 10px; top: auto !important; bottom: calc(78px + env(safe-area-inset-bottom)); justify-content: space-between; }
 .ink-ed.phone [data-r="opts"], .ink-ed.phone [data-r="opts"] > div { gap: 0; } .ink-ed.phone [data-r="opts"] .ie-psep { margin: 4px 1px; }

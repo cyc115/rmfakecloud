@@ -34,6 +34,8 @@ func (app *ReactAppWrapper) registerInkEditRoutes(g *gin.RouterGroup) {
 	g.GET("edit/docs/:docid/pages/:n", app.inkEdit(""))
 	// the page without pen strokes, as a one-page PDF (application/pdf)
 	g.GET("edit/docs/:docid/pages/:n/base.pdf", app.inkEdit("/base.pdf"))
+	// the words printed on a PDF page and where: what the highlighter snaps to
+	g.GET("edit/docs/:docid/pages/:n/text", app.inkEdit("/text"))
 	g.POST("edit/docs/:docid/pages/:n", app.inkEdit(""))
 	g.POST("edit/docs/:docid/pages/:n/undo", app.inkEdit("/undo"))
 	g.GET("edit/docs/:docid/thumbs/:n", app.inkEdit(".png"))
