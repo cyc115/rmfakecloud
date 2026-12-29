@@ -1,13 +1,14 @@
 import DocumentTree from "./Tree";
 import apiservice from "../../services/api.service"
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useHistory } from "react-router-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useParams, useHistory, useLocation } from "react-router-dom";
 import { Container, Row, Col } from "react-bootstrap";
 import File from "./File";
 import Folder from "./Folder";
 import { findPseudoNode } from "./pseudoTree";
 import { canDrop, parentIdOf } from "./move";
-import { NO_FILTER, indexTree, itemsText, undoMoves } from "./fileOps";
+import { filterFrom, filterSearch, itemPath, openedFrom } from "./address";
+import { indexTree, itemsText, undoMoves } from "./fileOps";
 import Navbar from 'react-bootstrap/Navbar';
 import { BsSearch, BsFolder2Open } from "react-icons/bs";
 import Form from 'react-bootstrap/Form';
@@ -22,16 +23,12 @@ import { CHANGED, listKept } from "./outbox";
 import styles from "./Documents.module.scss";
 
 export default function DocumentList() {
-  const [selected, setSelected] = useState(null);
   const [term, setTerm] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [undo, setUndo] = useState(null); // {text, moves}: the last move, for the Undo bar
-  const [filter, setFilter] = useState(NO_FILTER); // of the folder shown; kept while one of its files is open
-  const nextFilter = useRef(null); // the filter a folder is opened with
   const [saved, setSaved] = useState([]); // filters
   const [openSeries, setOpenSeries] = useState({}); // series rows unfolded, in any folder
   const [entries, setEntries] = useState([])
-  const [initialSelectionSet, setInitialSelectionSet] = useState(false);
   const [treeHeight, setTreeHeight] = useState(700);
 
   const isMobile = useIsMobile();
@@ -40,86 +37,83 @@ export default function DocumentList() {
   const [showTree, setShowTree] = useState(!isMobile);
   const treeVisible = !isMobile || showTree;
 
-  const { itemId } = useParams();
+  // What is shown is what the address says (address.js), nothing else: opening something is a change of
+  // address, and so are Back and Forward.
+  const { itemId = "root" } = useParams();
   const history = useHistory();
+  const location = useLocation();
+  const fromId = location.state?.from?.id;
+  const selected = useMemo(() => {
+    const node = entries.length ? findPseudoNode(entries, itemId) : null;
+    // from: the folder view a file was opened from, a filtered one can be above the file's own folder
+    return node?.isLeaf && fromId ? { ...node, from: findPseudoNode(entries, fromId) || undefined } : node;
+  }, [entries, itemId, fromId]);
+  const filter = useMemo(() => filterFrom(location.search), [location.search]);
+  // a filter narrows the view, it is not another one: Back leaves the folder
+  const setFilter = (f) => history.replace({ search: filterSearch(f), state: location.state });
   const { state: { user } } = useAuthState();
 
   const treeRef = useRef(null);
   const treeContainerRef = useRef(null);
   const pageRef = useRef(null);
-  const lastSelectedId = useRef(null);
+  const paneRef = useRef(null);
   const index = useMemo(() => indexTree(entries), [entries]);
 
-  useEffect(() => {
-    lastSelectedId.current = selected?.id || null;
-  }, [selected]);
-
-  // another folder starts unfiltered; a file that was read or tagged has new
-  // facts in the list, once its viewer has saved the page it closed on
-  const lastFolderId = useRef(null);
+  // a file that was read or tagged has new facts in the list, once its viewer
+  // has saved the page it closed on
   const wasFile = useRef(false);
   useEffect(() => {
     if (!selected) return undefined;
     const back = wasFile.current && !selected.isLeaf;
     wasFile.current = !!selected.isLeaf;
-    if (!selected.isLeaf && lastFolderId.current !== selected.id) {
-      lastFolderId.current = selected.id;
-      setFilter(nextFilter.current || NO_FILTER);
-    }
-    nextFilter.current = null;
     if (!back) return undefined;
     const t = setTimeout(onUpdate, 1000);
     return () => clearTimeout(t);
   }, [selected?.id]);
 
-  useEffect(() => {
-    if (lastSelectedId.current && treeRef.current && typeof treeRef.current.get === 'function') {
-      // a folder inside a closed one has no tree node: build it, or the list would stay as it was
-      const node = treeRef.current.get(lastSelectedId.current) || findPseudoNode(entries, lastSelectedId.current);
-      if (node && node !== selected) {
-        setSelected(node);
-      }
-    }
-  }, [entries]);
-
-  const toggleNode = (node) => {
-    if (node == null) {
-      return
-    }
-    if (typeof node.toggle !== 'function') {
-      return
-    }
-
-    node.toggle()
-  }
-
-  // select from tree. node must extend NodeApi from react-arborist
-  const onSelect = (node) => {
-    setSelected(node);
-    toggleNode(node);
-
-    // Update URL with selected item ID
-    if (node && node.id) {
-      // Don't add root and trash to URL, keep as /documents
-      if (node.id === 'root' || node.id === 'trash') {
-        history.push('/documents');
-      } else {
-        history.push(`/documents/${node.id}`);
-      }
-    }
+  // open a folder or a file: `node` of the list or of the tree
+  const onSelect = (node, search = "") => {
+    if (!node?.id || node.id === itemId) return;
+    // a file opened from the folder on screen: ‹ goes back to that view
+    const here = node.isLeaf && selected && !selected.isLeaf && (node.from || node.parent)?.id === selected.id;
+    history.push({ pathname: itemPath(node.id), search, state: here ? openedFrom(selected.id, location.search) : undefined });
   };
 
-  // Tree selection: on phones, opening a file hides the tree so the viewer
-  // is not pushed below the fold.
-  const onTreeSelect = (node) => {
+  // Tree rows: the folder on screen folds and unfolds; on phones, opening a file
+  // hides the tree so the viewer is not pushed below the fold.
+  const onTreeOpen = (node) => {
+    if (node.id === itemId) { node.toggle(); return; }
     onSelect(node);
-    if (isMobile && node && node.isLeaf) {
-      setShowTree(false);
-    }
+    if (isMobile && node.isLeaf) setShowTree(false);
   };
+
+  // the tree unfolds down to what is shown
+  useEffect(() => {
+    if (!selected || !treeRef.current) return;
+    treeRef.current.openParents(selected.id);
+    if (!selected.isLeaf) treeRef.current.open(selected.id);
+  }, [selected?.id]);
+
+  // Back to a folder finds its list where it was: each history entry's scroll offsets
+  const scrolls = useRef(new Map());
+  const entryKey = useRef(null);
+  entryKey.current = selected && !selected.isLeaf ? location.key || "first" : null;
+  useEffect(() => {
+    const note = (e) => {
+      const el = e.target, page = pageRef.current;
+      if (!entryKey.current || !page || !(el.contains?.(page) || el === paneRef.current)) return;
+      const at = scrolls.current.get(entryKey.current) || new Map();
+      scrolls.current.set(entryKey.current, at.set(el, el.scrollTop));
+    };
+    window.addEventListener("scroll", note, true);
+    return () => window.removeEventListener("scroll", note, true);
+  }, []);
 
   // On phones the whole page scrolls; bring a new selection into view.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const kept = history.action === "POP" && selected && !selected.isLeaf && scrolls.current.get(location.key || "first");
+    if (kept) { for (const [el, top] of [...kept]) el.scrollTop = top; return; }
+    if (paneRef.current) paneRef.current.scrollTop = 0;
     if (isMobile && pageRef.current) {
       pageRef.current.scrollIntoView({ block: "start" });
     }
@@ -221,8 +215,7 @@ export default function DocumentList() {
     open: ({ folderId, status, tags }) => {
       const id = folderId || "root";
       if (id === selected?.id) { setFilter({ status, tags }); return; }
-      nextFilter.current = { status, tags };
-      onSelect(findPseudoNode(entries, id));
+      onSelect(findPseudoNode(entries, id), filterSearch({ status, tags }));
     },
     save: async (f) => { await apiservice.saveFilter(f); await loadFilters(); },
     remove: async (id) => { await apiservice.deleteFilter(id); await loadFilters(); },
@@ -243,21 +236,6 @@ export default function DocumentList() {
     const t = setTimeout(() => setUndo(null), 10000);
     return () => clearTimeout(t);
   }, [undo]);
-
-  useEffect(() => {
-    // Only auto-select first item if there's no itemId in URL
-    if (
-      !initialSelectionSet &&
-      !itemId &&
-      selected === null &&
-      treeRef.current &&
-      treeRef.current.root &&
-      treeRef.current.root.children[0]
-    ) {
-      setSelected(treeRef.current.root.children[0]);
-      setInitialSelectionSet(true);
-    }
-  }, [entries, selected, initialSelectionSet, itemId]);
 
   useEffect(() => {
     const resizeObserver = new ResizeObserver((event) => {
@@ -299,37 +277,12 @@ export default function DocumentList() {
     return () => { clearTimeout(t); window.removeEventListener(CHANGED, look); };
   }, []);
 
-  // Handle URL navigation: restore selection from URL parameter
+  // an address of something that is not there (any more)
   useEffect(() => {
-    // Only proceed if we have entries and an itemId
-    if (!entries.length || !itemId || initialSelectionSet) {
-      return;
-    }
-
-    const pseudoNode = findPseudoNode(entries, itemId);
-
-    if (!pseudoNode) {
-      if (!fresh.current) return; // the saved list may be older than the document
-      // Item doesn't exist in our data
-      toast.warning(`Item not found, returning to root`);
-      history.push('/documents');
-      return;
-    }
-
-    // Set the selection directly
-    setSelected(pseudoNode);
-    setInitialSelectionSet(true);
-
-    // Try to open parent folders in the tree if possible
-    if (treeRef.current && typeof treeRef.current.openParents === 'function') {
-      // Give tree a moment to render, then open parents
-      setTimeout(() => {
-        if (treeRef.current && typeof treeRef.current.openParents === 'function') {
-          treeRef.current.openParents(itemId);
-        }
-      }, 100);
-    }
-  }, [entries, itemId, initialSelectionSet]);
+    if (!entries.length || selected || !fresh.current) return; // the saved list may be older than the document
+    toast.warning(`Item not found, returning to root`);
+    history.replace("/documents");
+  }, [entries, selected]);
 
   const toggleSearch = () => {
     setShowSearch(!showSearch);
@@ -367,11 +320,11 @@ export default function DocumentList() {
             </div>}
 
             <div ref={treeContainerRef} className={`${styles.treeContainer} ${treeVisible ? "" : "d-none"}`}>
-              <DocumentTree selection={selected} onSelect={onTreeSelect} treeRef={treeRef} term={term} entries={entries} height={treeHeight} onMove={ops.drop} canDrop={ops.canDrop} />
+              <DocumentTree selection={selected} onOpen={onTreeOpen} treeRef={treeRef} term={term} entries={entries} height={treeHeight} onMove={ops.drop} canDrop={ops.canDrop} />
             </div>
           </Col>
           <Col md={8} className={styles.col}>
-            <div className={styles.pane}>
+            <div className={styles.pane} ref={paneRef}>
               {selected && selected.isLeaf && <File key={selected.id} file={selected} onSelect={onSelect} />}
               {selected && !selected.isLeaf && <Folder selection={selected} onSelect={onSelect} onUpdate={onUpdate} entries={entries} index={index} ops={ops} filter={filter} onFilter={setFilter} filters={filters} openSeries={openSeries} onOpenSeries={setOpenSeries} />}
             </div>

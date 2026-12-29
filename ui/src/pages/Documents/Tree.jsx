@@ -5,18 +5,13 @@ import { MOVE_TYPE, movedIds } from './move';
 
 import styles from "./Documents.module.scss"
 
-const DocumentTree = ({ selection, onSelect, treeRef, term, entries, height = 700, onMove, canDrop }) => {
+// onOpen(node): a row was clicked, or Enter pressed on it. (The tree's own onSelect also fires when
+// `selection` changes from outside, which counted every folder opened twice in the history.)
+const DocumentTree = ({ selection, onOpen, treeRef, term, entries, height = 700, onMove, canDrop }) => {
   // react-arborist's react-dnd backend listens on window by default and cancels every native drag
   // it did not start (the file list's moves). The tree's own drag and drop is off, so it gets a
   // detached element that never sees an event.
   const dndRoot = useMemo(() => document.createElement("div"), []);
-  const onTreeSelect = (sel) => {
-    if (sel.length > 0) {
-      const node = sel[0];
-      onSelect(node);
-    }
-  }
-
   function Node({ node, style, dragHandle }) {
     const [over, setOver] = useState(false);
     // getData is empty during dragover in browsers: accept any move drag onto a folder, check on drop
@@ -80,7 +75,7 @@ const DocumentTree = ({ selection, onSelect, treeRef, term, entries, height = 70
         height={height}
         renderCursor={Cursor}
         searchTerm={term}
-        onSelect={onTreeSelect}
+        onActivate={onOpen}
         className="documents-tree"
         disableEdit={true}
         disableDrag={true}

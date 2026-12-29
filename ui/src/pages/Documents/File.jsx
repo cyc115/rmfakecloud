@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { useHistory, useLocation } from "react-router-dom";
 import { parsePageParam, clampPage, withPageParam, parsePageInput } from "./pageParam";
+import { deeper } from "./address";
 import { pageTagsAt, taggedPages } from "./docTags";
 import { readLocalPage, writeLocalPage, resumePage } from "./viewPosition";
 import { swipeStep } from "./scrub";
@@ -33,6 +34,8 @@ import { openPdf, pdfPieces } from "./pdfRange";
 //   import.meta.url,
 // ).toString(); 
 
+
+const STAY_MS = 5000;
 
 export default function FileViewer({ file, onSelect }) {
   const { data } = file;
@@ -80,14 +83,44 @@ export default function FileViewer({ file, onSelect }) {
     return () => { live = false; };
   }, [file.id, isPdf, phone]);
   const editor = useRef(null);
-  // set the page and keep the address in step (replace: paging adds no history)
-  const paged = useRef(null);  // the page turned to before the document was here
-  const goTo = (n) => {
-    if (!loaded) paged.current = n;
-    if (unified) { if (editor.current) editor.current.go(n); return; }
-    setPage(n);
-    history.replace({ search: withPageParam(history.location.search, n) });
+  // the page shown, before and after the document's page count is known
+  const shownNow = useRef(page);
+  // Every page turned is an entry of the browser's history, so Back shows the page before, and the folder
+  // after the first one. auto: nobody turned it (the resume page, a page that is gone): the entry is corrected.
+  const setAddress = (n, auto) => {
+    const at = history.location;
+    if (!at.pathname.endsWith(`/${file.id}`)) return;  // a late answer: Mike is somewhere else by now
+    const was = parsePageParam(at.search);
+    if (was === n) return;
+    if (!auto && was === null) history.replace({ search: withPageParam(at.search, shownNow.current), state: at.state });
+    const to = { search: withPageParam(at.search, n) };
+    if (auto) history.replace({ ...to, state: at.state });
+    else history.push({ ...to, state: deeper(at.state) });
   };
+  const paged = useRef(null);  // the page turned to before the document was here
+  const goTo = (n, auto) => {
+    if (!loaded) paged.current = n;
+    if (unified) { if (editor.current) editor.current.go(n, auto); return; }
+    setPage(n);
+    setAddress(n, auto);
+  };
+  // Back and Forward: show the page the address names
+  const viaBack = useRef(null);  // the page they led to
+  useEffect(() => {
+    const want = parsePageParam(location.search);
+    if (history.action !== "POP" || want === null) return;
+    const n = loaded ? clampPage(want, pages) : want;
+    if (n !== want) setAddress(n, true);
+    if (n === page) return;
+    viaBack.current = n;
+    if (!loaded) paged.current = n;
+    if (!unified) setPage(n);
+    else if (editor.current) {
+      // strokes that can be neither sent nor kept hold the page; the address stays with it
+      editor.current.go(n).then((went) => { if (went === false) setAddress(page); });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key]);
   // Without ?page= the viewer resumes where this document was last looked at
   // (web viewer on any browser, or the tablet, whichever is newer).
   // This browser's own copy opens at once; if the document was looked at
@@ -99,7 +132,7 @@ export default function FileViewer({ file, onSelect }) {
   const [resume, setResume] = useState(fromUrl.current ? null : local ? local.page : undefined);
   const [asked, setAsked] = useState(fromUrl.current);  // the server's answer is in, or not coming
   const jump = useRef(null);
-  jump.current = (n) => { if (loaded || unified) goTo(n); };
+  jump.current = (n) => { if (loaded || unified) goTo(n, true); };
   useEffect(() => {
     if (fromUrl.current) return;
     let live = true, touched = false;
@@ -132,7 +165,8 @@ export default function FileViewer({ file, onSelect }) {
     const n = fromUrl.current ? wantedPage.current : resume || 1;
     if (n === wantedPage.current) return;
     setPage(n);
-    history.replace({ search: withPageParam(history.location.search, n) });
+    setAddress(n, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unified, resume, loaded, history]);
   const onInfo = ({ pages: count }) => {
     if (loaded && count !== pages) loadTags();  // pages were added or removed: the page tags moved
@@ -151,9 +185,8 @@ export default function FileViewer({ file, onSelect }) {
     setPages(numPages);
     setPage(n);
     setLoaded(true);
-    if (want !== null && n !== wantedPage.current) {
-      history.replace({ search: withPageParam(history.location.search, n) });
-    }
+    setAddress(n, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [numPages, resume, loaded, history]);
   // remember the page shown: here at once, on the server after a pause, and
   // right away when the viewer closes or the tab goes away
@@ -162,6 +195,17 @@ export default function FileViewer({ file, onSelect }) {
   pagesNow.current = pages;
   useEffect(() => {
     if (!loaded || !asked) return;  // before that, the server's copy may be the newer one
+    // on the way back to the folder, page by page: where he had got to stays the place to resume,
+    // unless he stays on a page
+    if (viaBack.current === page) {
+      const stays = setTimeout(() => {
+        pendingSave.current = null;
+        writeLocalPage(file.id, page);
+        apiservice.putViewPosition(file.id, page, pages).catch(() => {});
+      }, STAY_MS);
+      return () => clearTimeout(stays);
+    }
+    viaBack.current = null;
     writeLocalPage(file.id, page);
     pendingSave.current = page;
     const timer = setTimeout(() => {
@@ -200,6 +244,7 @@ export default function FileViewer({ file, onSelect }) {
   const onLoadError = () => { if (!pdfRef.current) setOffline(true); };
   // the page on screen, also before the document's page count is known
   const shown = loaded ? page : paged.current ?? (fromUrl.current ? wantedPage.current : resume || 1);
+  shownNow.current = shown;
   useEffect(() => {
     if (!offline) return undefined;
     const again = () => { setOffline(false); setRev((r) => r + 1); };
@@ -284,15 +329,30 @@ export default function FileViewer({ file, onSelect }) {
     return () => resizeObserver.disconnect();
   }, [isMobile]);
 
-  const setEditing = (on) => history.replace({ search: withEditParam(history.location.search, on) });
-  const onEditPage = (n) => {
+  // the phone's Write is an entry of its own (wrote), so Back closes the editor
+  const setEditing = (on) => {
+    const at = history.location, search = withEditParam(at.search, on);
+    if (on) history.push({ search, state: { ...deeper(at.state), wrote: true } });
+    else history.replace({ search, state: at.state });
+  };
+  const onEditPage = (n, auto) => {
     setPage(n);
-    history.replace({ search: withPageParam(history.location.search, n) });
+    setAddress(n, auto);
   };
   const onEditClose = (changed) => {
     if (changed) setRev((r) => r + 1);
-    setEditing(false);
+    if (history.location.state?.wrote) history.goBack(); else setEditing(false);
   };
+  // Back does not open the phone's editor again once it was closed: its entry is the page alone, or, on top
+  // of that same page, skipped
+  const entry = useRef(null);
+  useLayoutEffect(() => {
+    const was = entry.current, depth = location.state?.depth || 0;
+    entry.current = { editing, depth };
+    if (!was || was.editing || !editing || unified || history.action !== "POP") return;
+    if (location.state?.wrote && depth < was.depth) history.goBack(); else setEditing(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key]);
   const pdfUrl = rev ? `${downloadUrl}?v=${rev}` : downloadUrl;
 
   // TODO: add loading and error handling
@@ -376,7 +436,12 @@ export default function FileViewer({ file, onSelect }) {
     if (!ed) { for (const t of pdfTasks.current.splice(0)) t.destroy().catch(() => {}); }
   };
   const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage };
-  const toFolder = () => onSelect(file.from || file.parent);
+  // ‹ goes back to the folder view this was opened from, its filter and place in the list with it
+  const toFolder = () => {
+    const { from, depth } = history.location.state || {};
+    if (from) history.go(-depth); else onSelect(file.parent);
+  };
+  const onCrumb = (node) => { if (node.id === file.from?.id) toFolder(); else onSelect(node); };
 
   // Mac and iPad: a notebook Mike may write in is read and written on one screen; ?edit=1 opens it with
   // the pen picked
@@ -412,7 +477,7 @@ export default function FileViewer({ file, onSelect }) {
   return (
     <>
       <Navbar style={{ marginLeft: '-12px' }}>
-        { file && (<div className="breadcrumbs"><NameTag node={file} onSelect={onSelect} /></div>) }
+        { file && (<div className="breadcrumbs"><NameTag node={file} onSelect={onCrumb} /></div>) }
       </Navbar>
 
       <Navbar>
