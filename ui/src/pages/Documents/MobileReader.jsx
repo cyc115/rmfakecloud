@@ -83,6 +83,23 @@ export default function MobileReader({ offline, onDrawn, onPeekPages, file, page
     poke();
   };
 
+  // A sideways swipe is the reader's, not the browser's to pan with. Chrome then counts it as a touch by Mike;
+  // otherwise its Back button skips the pages turned by swipes alone (a link opened, no tap yet). Zoomed in,
+  // the browser needs it to pan. (Not with CSS touch-action: after a flick that swallows the next tap.)
+  const root = useRef(null);
+  useEffect(() => {
+    const el = root.current;
+    const ours = (e) => {
+      const t = touch.current;
+      if (!t || t.fingers > 1 || !e.cancelable || (window.visualViewport?.scale || 1) > 1.01) return;
+      if (!e.target.closest('[data-testid="page-area"], [data-testid="peek-area"]')) return;
+      const c = e.touches[0];
+      if (Math.abs(c.clientX - t.x) > Math.abs(c.clientY - t.y)) e.preventDefault();
+    };
+    el.addEventListener("touchmove", ours, { passive: false });  // React's own listener is passive
+    return () => el.removeEventListener("touchmove", ours);
+  }, []);
+
   // touches on the page, or on its saved picture
   const area = { onClick: onTap, onTouchStart, onTouchMove, onTouchEnd,
     style: { flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#adb5bd", overflow: "hidden" } };
@@ -101,7 +118,7 @@ export default function MobileReader({ offline, onDrawn, onPeekPages, file, page
   const tagCount = docTagList.length + (pageTags ? pageTags.length : 0);
 
   return (
-    <div className="mobile-reader" data-testid="mobile-reader" data-page={page} data-pages={pages} data-bars={chrome ? "shown" : "hidden"}
+    <div ref={root} className="mobile-reader" data-testid="mobile-reader" data-page={page} data-pages={pages} data-bars={chrome ? "shown" : "hidden"}
       style={{ position: "fixed", inset: 0, zIndex: 1040, background: "#111315", overflow: "hidden", display: "flex", flexDirection: "column" }}>
       {chrome && (
         <div data-testid="reader-top" onPointerDown={poke} style={{ ...bar, top: 0, padding: "calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 8px calc(4px + env(safe-area-inset-left, 0px))", borderBottom: "1px solid #343a40", display: "flex", alignItems: "center", gap: 4 }}>

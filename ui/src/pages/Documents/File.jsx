@@ -140,6 +140,7 @@ export default function FileViewer({ file, onSelect }) {
     window.addEventListener("pointerdown", touch, true);
     window.addEventListener("keydown", touch, true);
     const settle = (server) => {
+      clearTimeout(timer);  // or it would settle again on page 1 while a slow file still loads
       if (!live) return;
       const n = resumePage(server, local);
       setResume((r) => (r === undefined || !touched ? n : r));

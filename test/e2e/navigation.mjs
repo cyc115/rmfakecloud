@@ -2,7 +2,7 @@
 // and reload follow it, in a real browser against a real server (the rmfakecloud binary on an empty temporary
 // library). Only the notebook "inbox" and the edit routes are played by this script: they are rm-pages'.
 //   npx pnpm@9 -C ui build && CGO_ENABLED=0 go build -o /tmp/rmfc ./cmd/rmfakecloud && RMFC_BIN=/tmp/rmfc node test/e2e/navigation.mjs
-//   (ONLY=phone,write,ipad,mac,automation for some cases; screenshots in OUT, default /tmp/navigation)
+//   (ONLY=phone,slow,write,ipad,mac,automation,button for some cases; screenshots in OUT, default /tmp/navigation)
 import { chromium, devices } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -70,7 +70,8 @@ async function server() {
   const { rules } = await call("PUT", "/automation", { revision, settings: { enabled: true, mode: "dry", intervalMinutes: 60 }, rules: [{ id: "", name: "Keep papers", enabled: true,
     when: { subject: "document", in: [{ id: reports, kind: "folder", name: "Reports" }], trigger: { type: "tag_is", tag: "keep" } },
     conditions: [], actions: [{ type: "move", to: { id: old, name: "Old" } }] }] });
-  return { base, call, reports, inner, ids, rule: rules[0].id, stop: () => { proc.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  const claims = Buffer.from(jwt.split(".")[1], "base64url").toString();
+  return { base, call, login: { token: jwt, user: claims }, reports, inner, ids, rule: rules[0].id, stop: () => { proc.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 // the notebook "Notebooks / inbox" and the edit routes
@@ -221,6 +222,18 @@ const cases = {
     await page.getByLabel("Back to folder").tap();
     await is({ url: dir, folder: "Reports" }, "‹ from a link: the file's folder");
   },
+  // a file this browser never opened, slow to load, resumes where it was read elsewhere
+  async slow(s) {
+    const { page, ok, is, srv } = s, id = srv.ids["Paper D"], puts = [];
+    await srv.call("PUT", `/documents/${id}/position`, { page: 3, pages: 4 });
+    await s.ctx.route(new RegExp(`/ui/api/documents/${id}(\\?|$)`), async (r) => { await sleep(3000); await r.continue(); });
+    page.on("request", (r) => { if (r.method() === "PUT") puts.push(r.postData()); });
+    await page.goto(`${srv.base}/documents/${id}`);
+    await page.locator('[data-testid="page-now"] canvas').waitFor({ timeout: 20000 });
+    await is({ url: `/documents/${id}?page=3`, page: 3 }, "a slow file resumes on page 3");
+    await sleep(1500);
+    ok(puts.every((b) => JSON.parse(b).page === 3), `and page 3 stays the saved place ${puts}`);
+  },
   // the phone's editor over its reader
   async write(s) {
     const { page, is, srv, back } = s, nb = "/documents/nb-inbox";
@@ -343,8 +356,37 @@ const cases = {
     ok(await editor(false) && !page.url().includes("rule="), "Back closes the editor");
   },
 };
-const phone = devices["Pixel 7"], opts = { phone, write: phone, ipad: devices["iPad Pro 11"], mac: { viewport: { width: 1280, height: 800 } }, automation: { viewport: { width: 1280, height: 800 } } };
-const only = process.env.ONLY ? process.env.ONLY.split(",") : Object.keys(cases);
-await Promise.all(only.map((n) => session(n, n === "ipad" ? { ...opts[n], defaultBrowserType: undefined } : opts[n])));
+// The browser's own Back button, which skips entries it thinks the page added by itself (history.back() does
+// not): an extension presses it. A link opened, nothing tapped, two swipes, then Back.
+async function backButton() {
+  const name = "back button", ok = (cond, what) => { console.log(`${cond ? "ok  " : "FAIL"} ${name}: ${what}`); if (!cond) failed++; };
+  const srv = await server(), ext = fs.mkdtempSync(path.join(os.tmpdir(), "rmfc-ext-"));
+  fs.writeFileSync(path.join(ext, "manifest.json"), '{"manifest_version":3,"name":"back","version":"1","permissions":["tabs"],"background":{"service_worker":"s.js"}}');
+  fs.writeFileSync(path.join(ext, "s.js"), "self.ready = 1");
+  const { defaultBrowserType, ...px } = devices["Pixel 7"];
+  const ctx = await chromium.launchPersistentContext("", { channel: "chromium", headless: true, ...px, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`] });
+  try {
+    const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
+    const { token, user } = srv.login;
+    await ctx.addCookies([{ name: ".Authrmfakecloud", value: token, url: srv.base }]);
+    await ctx.addInitScript(([u, t]) => { localStorage.setItem("currentUser", u); localStorage.setItem("authToken", t); }, [user, token]);
+    const page = await ctx.newPage(), doc = `/documents/${srv.ids["Paper C"]}`;
+    // no evaluate() before the swipes: it counts as a touch
+    const at = async (n) => { for (let i = 0; i < 80 && !page.url().endsWith(`${doc}?page=${n}`); i++) await sleep(100); return page.url().endsWith(`${doc}?page=${n}`); };
+    await page.goto(`${srv.base}${doc}?page=1`);
+    await sleep(2500);
+    for (const n of [2, 3]) { await swipe(page, -200); ok(await at(n), `a swipe alone turns to page ${n}`); await sleep(500); }
+    for (const n of [2, 1]) {
+      await sw.evaluate(async () => { const t = (await chrome.tabs.query({})).pop(); await chrome.tabs.goBack(t.id); });
+      ok(await at(n), `the Back button shows page ${n} (${page.url().replace(srv.base, "")})`);
+    }
+  } catch (e) { ok(false, `stopped: ${e.message.split("\n")[0]}`); }
+  await ctx.close();
+  srv.stop();
+  fs.rmSync(ext, { recursive: true, force: true });
+}
+const phone = devices["Pixel 7"], opts = { phone, slow: phone, write: phone, ipad: devices["iPad Pro 11"], mac: { viewport: { width: 1280, height: 800 } }, automation: { viewport: { width: 1280, height: 800 } } };
+const only = process.env.ONLY ? process.env.ONLY.split(",") : [...Object.keys(cases), "button"];
+await Promise.all(only.map((n) => n === "button" ? backButton() : session(n, n === "ipad" ? { ...opts[n], defaultBrowserType: undefined } : opts[n])));
 console.log(failed ? `${failed} FAILED` : "all passed");
 process.exit(failed ? 1 : 0);
