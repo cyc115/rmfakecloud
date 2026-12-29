@@ -23,6 +23,7 @@
 // GET {api}/edit/docs/{doc}/pages/{n} drawn as rmc draws them; rm-pages turns the edits into ink.
 import { Saver, afterSave, shiftPages } from "./inkEdit";
 import { swipeStep } from "./scrub";
+import { MIN_ROOM, NOTE_PITCH, PLAIN_PITCH, TEXT_MAX, onLine, ruledLines, textRows, textWidth, textXh } from "./handText";
 import { cacheForget, cacheGet, cachePut, viewKey } from "../../common/pageCache";
 import { dropSent, holdPage, keptKey, listKept, oneSave, readKept, saveBody, sendAll, unsaved, writeKept } from "./outbox";
 
@@ -89,7 +90,7 @@ const HTML = `
     <div class="ie-main">
       <div data-r="wrap"><div data-r="page">
         <canvas data-r="base"></canvas><canvas data-r="live"></canvas>
-        <textarea data-r="textBox" rows="1" placeholder="Type, then Enter" aria-label="Text to write"></textarea>
+        <textarea data-r="textBox" rows="1" placeholder="Type here" aria-label="Text to write"></textarea>
       </div></div>
       <div data-r="hist" class="ie-pill" role="group" aria-label="Undo and redo">
         <button data-r="undo" class="ie-flat" title="Undo (⌘Z · two-finger tap)" aria-label="Undo" disabled>${IC.undo}</button>
@@ -167,7 +168,7 @@ export function mountInkEditor(root, opts) {
   let penAt = 0;                // when the Pencil last touched: a palm right after it is not a gesture
   let added = [];               // [{p: [x,y,pr,...], seg}] strokes not saved yet, page coords
   let erased = new Set();       // ids of server strokes erased, not saved yet
-  let texts = [];               // [{s, x, y}] not saved yet
+  let texts = [];               // [{s, x, y, pitch?, right?}] not saved yet
   let undoStack = [];           // local changes, and {kind: "saved", editId} for each save
   let cur = null, closed = false, changed = false, undoing = false;
   let state = "idle";           // saved status: idle | dirty | saving | saved | error
@@ -323,7 +324,7 @@ export function mountInkEditor(root, opts) {
     for (const c of [base, live]) { c.width = Math.round(w * dpr); c.height = Math.round(box.h * scale * dpr); }
     redraw();
     if (resized && needsImage()) drawBg(n);  // the PDF image again at the new size (sharp)
-    placeOpts();
+    placeOpts(); placeText();
     pillRoom(false);
   }
   // The pills float over the page's top. Where the page fills the window they would cover its first
@@ -434,8 +435,8 @@ export function mountInkEditor(root, opts) {
       }
     }
     for (const a of added) drawSeg(bctx, a.seg);
-    bctx.globalAlpha = 1; bctx.fillStyle = "#1d4ed8"; bctx.font = "40px 'Bradley Hand', 'Segoe Print', 'Comic Sans MS', cursive";
-    for (const t of [...((v && v.sentTexts) || []), ...texts]) t.s.split("\n").forEach((row, i) => bctx.fillText(row, t.x, baselineFor(t.y) + i * 2 * RULE));
+    bctx.globalAlpha = 1; bctx.fillStyle = "#1d4ed8";
+    for (const t of [...((v && v.sentTexts) || []), ...texts]) drawText(bctx, t);
     bctx.globalAlpha = 1;
     // the stroke being written stays on screen when the ink lands under it
     if (cur && cur.p.length && isDraw(tool)) drawSeg(lctx, penSeg(xy(cur.p), cur.st));
@@ -542,7 +543,7 @@ export function mountInkEditor(root, opts) {
     try { live.setPointerCapture(ev.pointerId); } catch (e) { /* a pointer the browser no longer tracks */ }
     saver.cancel();  // no save while the pen is down
     const [x, y] = onSheet(toPage(ev));
-    if (tool === "text") { openText(x, y); return; }
+    if (tool === "text") { textTap(x, y); return; }
     cur = { id: ev.pointerId, p: [], erasedNow: [], touch: ev.pointerType === "touch", x0: x, y0: y, at: [ev.clientX, ev.clientY],
             at0: [ev.clientX, ev.clientY], t0: Date.now(), st: curStyle() };
     addPoint(ev);
@@ -584,7 +585,7 @@ export function mountInkEditor(root, opts) {
         if (tap && !tap.moved && quick) {
           if (tap.max === 2) undo(); else if (tap.max === 3) redo();
           else if (mode === "ipad" && (tool === "read" || root.classList.contains("bare"))) toggleBars();  // a tap shows/hides the bars
-          else if (mode === "ipad" && tool === "text" && (!view || view.editable)) openText(...onSheet(toPage(ev)));
+          else if (mode === "ipad" && tool === "text" && (!view || view.editable)) textTap(...onSheet(toPage(ev)));
           else if (mode === "ipad" && tool === "check") fingerMark(from, end);
         } else if (tap && tap.moved && tap.max === 1 && mode === "ipad" && tool === "check" && from && end && swipeStep(end[0] - from[0], end[1] - from[1], 1)) {
           fingerMark(from, end);  // sideways with ☑ picked: strike the task, not a page turn
@@ -692,26 +693,99 @@ export function mountInkEditor(root, opts) {
   }
 
   // --- type to ink --------------------------------------------------------------------------
+  // T: a tap opens a box on the page's own lines (a notebook's rules, or lines printed on the PDF); it wraps
+  // where the lines end, else before the page's edge. Enter is a new line; a tap outside, Esc or ⌘Enter is done.
+  const HAND = "'Bradley Hand', 'Segoe Print', 'Comic Sans MS', cursive";
+  const edge = () => (isPdf ? box.x + box.w - 20 : 650);  // where rm-pages wraps without `right`
+  let glyph = null;  // the browser's hand font per px of its size: {xh, up, down}
+  function hand() {
+    if (glyph) return glyph;
+    bctx.save(); bctx.font = "100px " + HAND;
+    const m = bctx.measureText("x");
+    bctx.restore();
+    glyph = { xh: (m.actualBoundingBoxAscent || 45) / 100, up: (m.fontBoundingBoxAscent || 90) / 100, down: (m.fontBoundingBoxDescent || 30) / 100 };
+    return glyph;
+  }
+  // where a text tapped at (x, y) goes: {x, y, right, pitch}; y is what rm-pages gets
+  function textSpot(x, y) {
+    if (!isPdf) return { x: Math.min(x, edge() - MIN_ROOM * textXh(NOTE_PITCH)), y, right: edge(), pitch: NOTE_PITCH };
+    let pitch = PLAIN_PITCH, right = edge();
+    if (bgImg) {
+      const k = bgImg.width / box.w, c = bgImg.getContext("2d", { willReadFrequently: true });
+      const read = (a, b, w, h) => c.getImageData(a, b, w, h).data;
+      for (const dx of [0, 40, -40]) {  // a tap just beside a line's end still means that line
+        const l = ruledLines(read, bgImg.width, bgImg.height, (x + dx - box.x) * k, k), at = l && onLine(l, (y - box.y) * k);
+        if (!l || at === null) continue;
+        const x0 = l.x0 / k + box.x + 6;
+        pitch = l.pitch / k; right = Math.min(right, l.x1 / k + box.x);
+        y = at / k + box.y - 3;  // just above the line
+        x = Math.max(x0, x);
+        if (right - x < MIN_ROOM * textXh(pitch)) x = x0;
+        break;
+      }
+    }
+    return { x: Math.max(box.x + 4, Math.min(x, right - MIN_ROOM * textXh(pitch))), y, right, pitch };
+  }
+  const roomy = (t) => ({ pitch: t.pitch || NOTE_PITCH, right: t.right || edge() });
+  // a text not on the page as ink yet, laid out as rm-pages will
+  function drawText(c, t) {
+    const { pitch, right } = roomy(t), xh = textXh(pitch), y = baselineFor(t.y);
+    c.font = (xh / hand().xh).toFixed(2) + "px " + HAND;
+    textRows(t.s, xh, right - t.x).forEach((r, i) => {
+      const w = r.s && c.measureText(r.s).width; if (!w) return;
+      c.save(); c.translate(t.x + r.dx, y + i * pitch); c.scale(textWidth(r.s, xh) / w, 1); c.fillText(r.s, 0, 0); c.restore();
+    });
+  }
   let textAt = null;
   function openText(x, y) {
-    textAt = [x, y];
-    textBox.style.left = Math.max(0, (x - box.x) * scale - 10) + "px";
-    textBox.style.top = Math.max(0, (baselineFor(y) - RULE - box.y) * scale) + "px";
-    textBox.style.display = "block"; textBox.value = ""; textBox.focus();
+    textAt = textSpot(x, y);
+    textBox.maxLength = TEXT_MAX;
+    textBox.style.display = "block"; textBox.value = "";
+    placeText();
+    textBox.focus({ preventScroll: true });
+    setStatus("Enter: new line · tap outside" + (mode === "mac" ? " or Esc" : "") + ": done");
+  }
+  // the box at its place and size on screen: each row as high as the page's, its letters on the line
+  function placeText() {
+    if (!textAt) return;
+    const { x, y, right, pitch } = textAt, xh = textXh(pitch), g = hand(), size = xh / g.xh, st = textBox.style;
+    const px = (v) => (v * scale).toFixed(2) + "px";
+    st.fontSize = px(size); st.lineHeight = px(pitch);
+    // letters as far apart as the ink's, so that a row holds as many words
+    const s = textBox.value || "the quick brown fox";
+    bctx.save(); bctx.font = "100px " + HAND;
+    const flat = s.replace(/\s+/g, " ");
+    st.letterSpacing = px((textWidth(flat, xh) - bctx.measureText(flat).width / 100 * size) / flat.length);
+    bctx.restore();
+    st.left = px(x - box.x); st.width = px(right - x);
+    st.top = px(baselineFor(y) - (pitch + (g.up - g.down) * size) / 2 - box.y);
+    st.height = px(pitch); st.height = Math.max(pitch * scale, textBox.scrollHeight).toFixed(2) + "px";
+  }
+  textBox.addEventListener("input", () => {
+    placeText();
+    const { x, y, right, pitch } = textAt || {};
+    if (textAt && y + (textRows(textBox.value, textXh(pitch), right - x).length - 1) * pitch > box.y + box.h) setStatus("The text runs past the end of the page.");
+  });
+  // with a text open a tap elsewhere finishes it; an empty box moves there
+  function textTap(x, y) {
+    const had = textAt && textBox.value.trim();
+    if (textAt) commitText();
+    if (!had) openText(x, y);
   }
   function commitText() {
-    const s = textBox.value.replace(/\s+$/, "");
+    const s = textBox.value.replace(/\s+$/, ""), at = textAt;
+    textAt = null;  // first: hiding the box blurs it, which lands here again
     textBox.style.display = "none";
-    const at = textAt;
-    textAt = null;
-    if (s.trim() && at) { const t = { s, x: at[0], y: at[1] }; texts.push(t); undoStack.push({ kind: "text", t }); redoStack = []; redraw(); touched(); }
-    else { redraw(); if (changes()) saver.poke(); }
+    if (s.trim() && at) {
+      const t = { s, x: at.x, y: at.y, ...(isPdf ? { pitch: Math.round(at.pitch * 100) / 100, right: Math.round(at.right * 100) / 100 } : {}) };
+      texts.push(t); undoStack.push({ kind: "text", t }); redoStack = []; redraw(); touched();
+    } else { redraw(); if (changes()) saver.poke(); else idleStatus(); }
   }
   textBox.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); commitText(); }
-    if (ev.key === "Escape") { ev.stopPropagation(); textBox.value = ""; commitText(); }
+    if (ev.isComposing) return;  // Enter picks a word of a Chinese keyboard
+    if (ev.key === "Escape" || (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey))) { ev.preventDefault(); ev.stopPropagation(); commitText(); }
   });
-  textBox.addEventListener("blur", () => { if (textBox.style.display === "block") commitText(); });
+  textBox.addEventListener("blur", () => { if (textAt) commitText(); });
 
   // --- undo, tools, nav ---------------------------------------------------------------------
   async function undo() {
@@ -769,6 +843,7 @@ export function mountInkEditor(root, opts) {
     }
     if (!keep && t !== "read") { prefs.tool = t; if (isPen(t)) prefs.pen = t; savePrefs(); }
     root.classList.toggle("reading", t === "read");
+    if (t !== "text" && textAt) commitText();
     if (opts.onTool && (was === "read") !== (t === "read")) opts.onTool(t === "read");
     if (view && !failedLoad && state !== "error") banner(note());
     if (isDraw(t)) showOpts(t); else hideOpts();
@@ -932,6 +1007,7 @@ export function mountInkEditor(root, opts) {
   async function go(m, auto) {
     const c = count();
     if (m < 1 || (c && m > c) || m === n) return;
+    if (textAt) commitText();  // it belongs to this page
     // what is not saved yet goes on by itself: sent now, or later from the outbox
     if (changes() && !keep() && !(await saver.flush())) {
       banner("This page is not saved yet. Trying again; turn the page once it says Saved.", failedLoad ? retryLoad : null);

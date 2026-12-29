@@ -9173,6 +9173,14 @@
                         },
                         "y": {
                           "type": "number"
+                        },
+                        "pitch": {
+                          "type": "number",
+                          "description": "Distance between the text's rows (the page's ruled lines); default 104"
+                        },
+                        "right": {
+                          "type": "number",
+                          "description": "x where rows wrap; default the page's right margin"
                         }
                       }
                     }

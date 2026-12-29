@@ -76,6 +76,7 @@ function pdfFile(list) {
 // the last two are written out by hand, not computed the way the viewer does it.
 const U = 227 / 72;  // the tablet's units per PDF point
 const RED = "1 0 0", BLUE = "0 0 1";
+const NOTES = { x0: 410, x1: 560, y: 160, pitch: 20 };  // points from the page's top left
 const SHAPES = [
   { name: "portrait", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [500, 92, BLUE, 500, 700]] },
   { name: "portrait 2", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [500, 92, BLUE, 500, 700]] },
@@ -86,12 +87,15 @@ const SHAPES = [
   { name: "long", attrs: "/MediaBox [0 0 612 1400]", w: 612, h: 1400, marks: [[100, 1300, RED, 100, 100], [500, 100, BLUE, 500, 1300]] },
   // a page inserted into the PDF: a notebook page, 1404 x 1872 units, which the document's own PDF holds at 1404 pt
   { name: "inserted", attrs: "/MediaBox [0 0 1404 1872]", w: 1404 / U, h: 1872 / U, dot: 38, marks: [[100 * U, 1872 - 100 * U, RED, 100, 100], [300 * U, 1872 - 500 * U, BLUE, 300, 500]] },
+  // a column of ruled lines beside text, like the NOTES column of Mike's newspaper (2026-12-29)
+  { name: "ruled", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [300, 92, BLUE, 300, 700]],
+    extra: "0.6 0.7 0.85 RG 0.75 w " + Array.from({ length: 28 }, (_, i) => `${NOTES.x0} ${792 - NOTES.y - NOTES.pitch * i} m ${NOTES.x1} ${792 - NOTES.y - NOTES.pitch * i} l S`).join(" ") },
 ];
 // page 1 has a stroke of the tablet: in the document's own PDF, not in base.pdf
 const BAKED = { x0: 100, x1: 250, y: 200 };
 const inkX = (sh, x) => (x - sh.w / 2) * U;
 function shapePdf(list, baked) {
-  return pdfFile(list.map((sh) => [sh.attrs, sh.marks.map(([x, y, c]) => { const d = sh.dot || 12; return `${c} rg ${x - d / 2} ${y - d / 2} ${d} ${d} re f `; }).join("")
+  return pdfFile(list.map((sh) => [sh.attrs, sh.marks.map(([x, y, c]) => { const d = sh.dot || 12; return `${c} rg ${x - d / 2} ${y - d / 2} ${d} ${d} re f `; }).join("") + (sh.extra || "")
     + (baked && sh === SHAPES[0] ? `0 G 1.14 w ${BAKED.x0} ${792 - BAKED.y} m ${BAKED.x1} ${792 - BAKED.y} l S` : "")]));
 }
 const OLD = "c".repeat(64), OLDER = "d".repeat(64);  // versions of the page
@@ -700,8 +704,10 @@ async function toolsFlow(s, name, kind) {
   await savedDot(s);
   await R(page, "toolText").click();
   await page.mouse.click(...at(await canvasBox(page), -400, 900));
+  { const b1 = await R(page, "textBox").boundingBox(), row = 104 * (await canvasBox(page)).width / 1404;
+    ok(Math.abs(b1.height - row) < 1.5, `${name}: the text box is one written row high (${b1.height.toFixed(1)}, row ${row.toFixed(1)})`); }
   await page.keyboard.type("buy milk");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
   b = await save(s, k++);
   ok(b && b.body.texts.length === 1 && b.body.texts[0].s === "buy milk", `${name}: typed text autosaved`);
   await savedDot(s);
@@ -919,7 +925,10 @@ async function ipadFlow(s, name) {
   q = at(await canvasBox(page), -400, 1100);
   await touch("touchStart", [q]); await touch("touchEnd", []);
   ok(await until(s, () => R(page, "textBox").isVisible(), 2000), `${name}: T with a finger tap opens the text field`);
-  await page.keyboard.type("call Sam"); await page.keyboard.press("Enter");
+  await page.keyboard.type("call Sam");
+  q = at(await canvasBox(page), 200, 1400);  // done: a tap elsewhere, which opens no second box
+  await touch("touchStart", [q]); await touch("touchEnd", []);
+  ok(await until(s, () => R(page, "textBox").isHidden(), 2000), `${name}: a tap outside finishes the text`);
   b = await save(s, k + 2);
   ok(b && b.body.texts.length === 1, `${name}: and saves the typed ink`);
   await savedDot(s);
@@ -951,6 +960,51 @@ async function steadyPages(s, name) {
   for (const k of Object.keys(ctl.hold)) release(s, k);
   ok(await until(s, async () => !(await isImage(page))), `${name}: then its ink`);
   if (strip) ok(await until(s, async () => await pics() === "11"), `${name}: and every thumbnail`);
+}
+
+// 6a. T on a PDF's ruled lines: a row as high as theirs, letters on the line, wrapped where they end; Enter = new line
+async function linesFlow(s, name, kind) {
+  const { page } = s, sh = SHAPES[SHAPES.length - 1], box = R(page, "textBox");
+  await goPage(s, SHAPES.length);
+  await inkLanded(s);
+  await until(s, async () => (await R(page, "saved").count()) > 0);
+  await page.waitForTimeout(600);  // its picture
+  await R(page, "toolText").click();
+  const c = await canvasBox(page), px = c.width / sh.w, tap = (x, y) => { const p = pdfAt(c, sh, x, y); return kind === "ipad" ? page.touchscreen.tap(...p) : page.mouse.click(...p); };
+  const k = saves(s).length;
+  await tap(430, 213);  // between the lines at 200 and 220
+  await box.waitFor({ timeout: 3000 });
+  let b = await box.boundingBox();
+  ok(Math.abs(b.height - NOTES.pitch * px) < 1.5, `${name}: ruled PDF: the text box is one line high (${b.height.toFixed(1)}, line ${(NOTES.pitch * px).toFixed(1)})`);
+  ok(Math.abs(b.x + b.width - (c.x + NOTES.x1 * px)) < 3, `${name}: ruled PDF: it ends where the lines end (${(b.x + b.width - c.x - NOTES.x1 * px).toFixed(1)} px off)`);
+  const line = c.y + 220 * px;
+  ok(b.y > line - NOTES.pitch * px && b.y < line && b.y + b.height > line - 2 && b.y + b.height < line + NOTES.pitch * px * 0.6, `${name}: ruled PDF: it stands on the line under the tap`);
+  const text = "gold may recover by the summer";
+  await page.keyboard.type(text);
+  const grown = await box.boundingBox(), rows = Math.round(grown.height / b.height);
+  ok(rows >= 2 && Math.abs(grown.height - rows * NOTES.pitch * px) < 2 && Math.abs(grown.width - b.width) < 1, `${name}: ruled PDF: long text wraps, each row one line (${rows} rows)`);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("ask Sam");
+  b = await box.boundingBox();
+  ok(await box.isVisible() && Math.round(b.height / (NOTES.pitch * px)) === rows + 1, `${name}: ruled PDF: Enter starts a new line`);
+  await page.screenshot({ path: `${out}/${name}-text-lines.png` });
+  await tap(200, 600);
+  ok(await until(s, () => box.isHidden(), 2000), `${name}: ruled PDF: a tap outside finishes it and opens no other box`);
+  await page.screenshot({ path: `${out}/${name}-text-lines-done.png` });
+  const r = await save(s, k), t = r && r.body.texts[0];
+  ok(t && t.s === text + "\nask Sam", `${name}: ruled PDF: saved with its new line (${JSON.stringify(t && t.s)})`);
+  ok(t && Math.abs(t.pitch - NOTES.pitch * U) < 1 && Math.abs(t.y - (220 * U - 3)) < 4 && Math.abs(t.right - inkX(sh, NOTES.x1)) < 6 && t.x >= inkX(sh, NOTES.x0),
+    `${name}: ruled PDF: on the lines' own spacing and edge (${JSON.stringify(t && { y: t.y, pitch: t.pitch, right: t.right })})`);
+  await savedDot(s);
+  // near the page's edge, beside the lines: the text moves in so that it fits
+  await tap(600, 60);
+  await box.waitFor({ timeout: 3000 });
+  b = await box.boundingBox();
+  ok(b.x + b.width <= c.x + c.width && b.width > 60, `${name}: ruled PDF: at the page's edge the box stays on the page`);
+  await page.keyboard.press("Escape");
+  ok(await box.isHidden() && saves(s).length === k + 1, `${name}: ruled PDF: an empty box leaves nothing`);
+  await goPage(s, 3);
+  await inkLanded(s);
 }
 
 // 6b. Version history: list, picture, Restore, Undo; Close, Escape and the browser's Back close it
@@ -1260,7 +1314,7 @@ async function pdfFlow(s, name, kind) {
     `${name}: a PDF not yet opened on the tablet says so and stays read-only`);
 
   // 0. an inserted page: how big it is comes with its ink, so nothing is written at a wrong size before
-  { const at = SHAPES.length, shp = SHAPES[at - 1];
+  { const at = SHAPES.length - 1, shp = SHAPES[at - 1];
     ctl.hold[at] = gate();
     await page.goto(`${base}/documents/pdf-ink?page=${at}`);
     await page.locator(".ink-ed.unified").waitFor({ timeout: 15000 });
@@ -1423,11 +1477,12 @@ async function pdfFlow(s, name, kind) {
     if (kind === "ipad") await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
     await R(page, "textBox").waitFor({ timeout: 3000 });
     await page.keyboard.type("on the page");
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
     r = await save(s, k);
     const t = r && r.body.texts[0];
     ok(t && t.s === "on the page" && Math.abs(t.y - 300 * U) < 6 && Math.abs(t.x - inkX(SHAPES[2], 200)) < 6, `${name}: PDF: typed text is sent for the tapped place (${t && JSON.stringify(t)})`);
     await savedDot(s); }
+  await linesFlow(s, name, kind);
   await R(page, "toolPen").click();
   // the page without strokes fails to load once: the page stays, and the next save fetches it again
   await page.reload();
