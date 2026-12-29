@@ -137,7 +137,7 @@
 .ink-ed.msg [data-r="ptoast"] { margin-bottom: 60px; }  /* above a message with Retry */
 .ink-ed [data-r="ptoast"] button { background: transparent; border: 0; color: #60a5fa; font-weight: 600; height: 28px; min-width: 0; padding: 0 6px; }
 .ink-ed.phone [data-r="ptoast"] { bottom: calc(132px + env(safe-area-inset-bottom)); }
-.ink-ed [data-r="dialog"], .ink-ed [data-r="removed"] { position: fixed; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%);
+.ink-ed [data-r="dialog"], .ink-ed [data-r="removed"], .ink-ed [data-r="history"] { position: fixed; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%);
                             width: min(92vw, 360px); background: var(--chip); color: var(--fg); border-radius: 14px; padding: 18px;
                             box-shadow: 0 16px 40px rgba(0,0,0,.25); }
 .ink-ed [data-r="dialog"] b { font-size: 17px; }
@@ -146,6 +146,24 @@
 /* only the confirm box's Remove is a solid red button; menu rows marked .danger keep a clear background */
 .ink-ed [data-r="dlgOk"] { background: #dc2626; color: #fff; border-color: #dc2626; }
 .ink-ed [data-r="removed"] { width: min(94vw, 480px); max-height: 80vh; overflow: auto; }
+/* Version history: the list beside the page's picture; on a phone the picture above the list */
+.ink-ed [data-r="history"] { width: min(94vw, 760px); height: min(86vh, 860px); display: flex; flex-direction: column; }
+.ink-ed .ie-hist { flex: 1; min-height: 0; display: flex; gap: 16px; }
+.ink-ed [data-r="histList"] { flex: none; width: 220px; overflow: auto; color: var(--muted); font-size: 13px; }
+.ink-ed .ie-ver { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; width: 100%; height: auto; min-height: 48px;
+                  padding: 7px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); text-align: left; }
+.ink-ed .ie-ver b { font-size: 14px; }
+.ink-ed .ie-ver small { color: var(--muted); font-size: 12px; }
+.ink-ed .ie-ver[aria-selected="true"] { background: var(--sel); color: #fff; }
+.ink-ed .ie-ver[aria-selected="true"] small { color: #fff; }
+.ink-ed .ie-none { margin: 8px 10px; }
+.ink-ed .ie-shot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.ink-ed [data-r="histShot"] { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.ink-ed [data-r="histImg"] { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; background: #fff; border: 1px solid var(--line); border-radius: 2px; }
+.ink-ed [data-r="histRestore"] { flex: none; height: 44px; background: var(--sel); color: #fff; border-color: var(--sel); font-weight: 600; }
+.ink-ed.phone .ie-hist { flex-direction: column-reverse; gap: 10px; }
+.ink-ed.phone [data-r="histList"] { width: auto; max-height: 34%; }
+.ink-ed [data-r="history"] .ie-row { justify-content: space-between; margin-bottom: 10px; }
 .ink-ed [data-r="removed"] .ie-row { justify-content: space-between; margin-bottom: 6px; }
 .ink-ed .ie-rm { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .ink-ed .ie-rm:first-child { border-top: 0; }

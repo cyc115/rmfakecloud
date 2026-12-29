@@ -94,6 +94,8 @@ function shapePdf(list, baked) {
   return pdfFile(list.map((sh) => [sh.attrs, sh.marks.map(([x, y, c]) => { const d = sh.dot || 12; return `${c} rg ${x - d / 2} ${y - d / 2} ${d} ${d} re f `; }).join("")
     + (baked && sh === SHAPES[0] ? `0 G 1.14 w ${BAKED.x0} ${792 - BAKED.y} m ${BAKED.x1} ${792 - BAKED.y} l S` : "")]));
 }
+const OLD = "c".repeat(64), OLDER = "d".repeat(64);  // versions of the page
+const SHOT = '<svg xmlns="http://www.w3.org/2000/svg" width="702" height="936"><rect width="702" height="936" fill="#fff"/><rect x="60" y="860" width="580" height="30" fill="#36c"/><rect x="60" y="60" width="580" height="30" fill="#c33"/></svg>';  // a page's size
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64");
 const now = "2026-12-01T10:00:00Z";
 const tree = {
@@ -120,7 +122,7 @@ const gate = () => { let open; const p = new Promise((r) => { open = r; }); p.op
 function mockApi(page, log, ctl) {
   let hash = "a".repeat(64), editId = 0, seq = 0;
   const pages = ["p1", "p2"], removed = [], tags = { doc: ["plans"], p1: [], p2: ["todo"] };
-  ctl.hash = () => hash;
+  ctl.hash = () => hash; ctl.shots = [];
   // the writable PDF: a page's strokes and hash ("" shows as null: no ink yet), and what each edit can bring back
   const ink = SHAPES.map((sh, i) => ({ hash: i ? null : "a".repeat(64),
     strokes: i ? [] : [{ id: "1:10", by: "tablet", box: [inkX(sh, BAKED.x0), BAKED.y * U - 4, 150 * U, 8],
@@ -214,6 +216,22 @@ function mockApi(page, log, ctl) {
       pages.splice(r.was_page - 1, 0, r.page_id);
       return json({ restored: r.page_id, n: r.was_page, page_count: pages.length });
     }
+    // version history: the page now, before a big erase, and an older session; every restore is a new newest one
+    if ((m = p.match(/^\/edit\/docs\/[^/]+\/pages\/(\d+)\/versions(\/([0-9a-f]{64}))?$/))) {
+      if (m[2]) { ctl.shots.push(m[3]); return route.fulfill({ status: 200, contentType: "image/svg+xml", body: SHOT }); }
+      if (ctl.noHistory) return json({ page_id: pages[+m[1] - 1], hash, restorable: true, versions: [{ version: hash, at: now, size: 2, added: 2, erased: 0, lost_after: 0, current: true }] });
+      return json({ page_id: pages[+m[1] - 1], hash, restorable: true, versions: [
+        { version: hash, at: new Date().toISOString(), size: 2, added: 0, erased: 40, lost_after: 0, current: true },
+        { version: OLD, at: new Date(Date.now() - 864e5).toISOString(), size: 42, added: 32, erased: 4, lost_after: 40, current: false },
+        { version: OLDER, at: "2026-10-02T03:04:05Z", size: 14, added: 14, erased: 0, lost_after: 0, current: false }] });
+    }
+    if ((m = p.match(/^\/edit\/docs\/[^/]+\/pages\/(\d+)\/restore-version$/))) {
+      const body = req.postDataJSON();
+      log.push({ path: p, body });
+      if (ctl.conflict || body.base_hash !== hash) { ctl.conflict = false; ctl.refused = true; return json({ error: "the page changed since you opened it; reload" }, 409); }
+      hash = body.version; ctl.old = true;
+      return json({ hash, edit_id: ++editId, restored: body.version });
+    }
     if ((m = p.match(/^\/edit\/docs\/([^/]+)\/pages\/(\d+)(\/undo)?$/))) {
       const n = +m[2];
       if (req.method() === "GET") {
@@ -225,11 +243,12 @@ function mockApi(page, log, ctl) {
         return json({ doc_id: m[1], title: long ? "Work" : m[1] === "nb-top" ? "AI scratch" : "inbox", ...(long && n === 2 ? { typed: true } : {}), path: m[1] === "nb-top" ? "" : "Notebooks", n, page_count: pages.length, page_id: id, hash,
           editable: true, pages_editable: true, removed_count: removed.length, pdf_page: null, tablet_changed_at: null,
           pen: { c: "rgb(0,0,0)", w: 3.6, o: 1 },
-          strokes: id.startsWith("new") ? [] : [stroke("1:10", -500, 300), stroke("1:11", -500, 404), ...(long && n === 1 ? [stroke("1:12", -500, 2100)] : [])] });
+          strokes: id.startsWith("new") ? [] : [...(ctl.old && n === 1 ? [stroke("1:40", -500, 1200)] : []), stroke("1:10", -500, 300), stroke("1:11", -500, 404), ...(long && n === 1 ? [stroke("1:12", -500, 2100)] : [])] });
       }
       const body = req.postDataJSON(), entry = { path: p, body, status: 200 };
       log.push(entry);
       if (ctl.conflict && !m[3]) { ctl.conflict = false; hash = crypto.randomBytes(32).toString("hex"); }
+      if (m[3]) ctl.old = false;
       if (m[3]) return json({ hash: (hash = crypto.randomBytes(32).toString("hex")), edit_id: ++editId, undone: body.edit_id });
       if (body.base_hash !== hash) entry.status = 409;
       if (entry.status === 409) return json({ error: "the page changed" }, 409);
@@ -934,6 +953,89 @@ async function steadyPages(s, name) {
   if (strip) ok(await until(s, async () => await pics() === "11"), `${name}: and every thumbnail`);
 }
 
+// 6b. Version history: list, picture, Restore, Undo; Close, Escape and the browser's Back close it
+async function historyFlow(s, name) {
+  const { page, ctl } = s;
+  const hist = R(page, "history"), item = (v) => hist.locator(`[data-version="${v}"]`);
+  await goPage(s, 1);
+  await inkLanded(s);
+  const inkAt = () => page.evaluate(() => {  // dark pixels where only the old version has a stroke
+    const c = document.querySelector('.ink-ed [data-r="base"]'), k = c.width / 1404, d = c.getContext("2d").getImageData(200 * k, 1190 * k, 300 * k, 20 * k).data;
+    let m = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128 && d[i] < 90) m++; return m; });
+  ok(await inkAt() === 0, `${name}: the old stroke is not on the page before`);
+  const url0 = page.url(), u0 = undos(s).length;
+  await menu(page, "history");
+  await item(OLD).waitFor({ timeout: 5000 });
+  ok(await hist.locator(".ie-ver").count() === 3 && /^Now/.test(await hist.locator(".ie-ver").first().innerText()), `${name}: history lists the page now and two versions`);
+  ok(/Yesterday, .*before 40 strokes were erased/s.test(await item(OLD).innerText()), `${name}: the entry says when, and that 40 strokes went after it (${JSON.stringify(await item(OLD).innerText())})`);
+  ok(/Oct [12], .*\+14 strokes/s.test(await item(OLDER).innerText()), `${name}: an older one its date and what was added`);
+  ok(await until(s, async () => R(page, "histImg").isVisible()) && ctl.shots.includes(OLD), `${name}: the newest earlier version's picture shows`);
+  const [img, shot] = [await R(page, "histImg").boundingBox(), await R(page, "histShot").boundingBox()];
+  ok(img.height > 200 && img.y >= shot.y - 1 && img.y + img.height <= shot.y + shot.height + 1 && img.width <= shot.width + 1 && Math.abs(img.width / img.height - 0.75) < 0.02,
+    `${name}: the whole page is in the picture, not squeezed (${Math.round(img.width)}x${Math.round(img.height)} in ${Math.round(shot.width)}x${Math.round(shot.height)})`);
+  await audit(s, `${name} history`, '[data-r="history"]');
+  await page.screenshot({ path: `${out}/${name}-history.png` });
+  await item(OLDER).click();
+  ok(await until(s, async () => ctl.shots.includes(OLDER)) && await item(OLDER).getAttribute("aria-selected") === "true", `${name}: a tap shows another version`);
+  await hist.locator(".ie-ver").first().click();
+  ok(await R(page, "histRestore").isHidden(), `${name}: nothing to restore on Now`);
+  // three ways out; none leaves the page
+  await R(page, "histClose").click();
+  ok(await until(s, async () => hist.isHidden()) && page.url() === url0, `${name}: Close closes it`);
+  await menu(page, "history"); await item(OLD).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  ok(await until(s, async () => hist.isHidden()), `${name}: Escape closes it`);
+  await page.waitForTimeout(200);
+  await menu(page, "history"); await item(OLD).waitFor({ timeout: 5000 });
+  await page.goBack();
+  ok(await until(s, async () => hist.isHidden()) && page.url() === url0 && await page.locator(".ink-ed").count() === 1 && await R(page, "scrim").isHidden(), `${name}: Back closes it and stays on the page`);
+  await menu(page, "removed"); await R(page, "removedClose").waitFor();
+  await page.goBack();
+  ok(await until(s, async () => R(page, "removed").isHidden()) && page.url() === url0, `${name}: Back closes Removed pages too`);
+  // a restore
+  const base = ctl.hash();
+  let from = s.log.length;
+  await menu(page, "history"); await item(OLD).waitFor({ timeout: 5000 });
+  await R(page, "histRestore").click();
+  let op = await waitOp(s, from, /\/restore-version$/);
+  ok(op && op.path.includes("/pages/1/") && op.body.version === OLD && op.body.base_hash === base, `${name}: Restore sends that version and the page it replaces`);
+  ok(await until(s, async () => (await inkAt()) > 20) && await hist.isHidden(), `${name}: the old stroke is back on the page`);
+  await page.locator('[data-r="ptoast"]').filter({ hasText: "Restored the page from Yesterday" }).waitFor({ timeout: 5000 });
+  await page.screenshot({ path: `${out}/${name}-restored.png` });
+  await page.locator('[data-r="ptoastUndo"]').click();
+  ok(await until(s, async () => (await inkAt()) === 0) && undos(s).length === u0 + 1, `${name}: the toast's Undo takes it back`);
+  // the undo button does too, and what is written after a restore is saved onto it
+  await menu(page, "history"); await item(OLD).waitFor({ timeout: 5000 });
+  await R(page, "histRestore").click();
+  await until(s, async () => (await inkAt()) > 20);
+  let k = saves(s).length;
+  await R(page, "toolPen").click();
+  await drawLine(page, 700);
+  const sv = await save(s, k);
+  ok(sv && sv.status === 200 && sv.body.base_hash === OLD, `${name}: writing goes on from the restored version`);
+  await savedDot(s);
+  await R(page, "undo").click();
+  await until(s, async () => undos(s).length === u0 + 2);
+  await savedDot(s).catch(() => {});
+  await until(s, async () => R(page, "undo").isEnabled());
+  await R(page, "undo").click();
+  ok(await until(s, async () => undos(s).length === u0 + 3 && (await inkAt()) === 0), `${name}: the undo button undoes the stroke, then the restore`);
+  // the tablet wrote meanwhile: nothing is overwritten, and it says so
+  await menu(page, "history"); await item(OLD).waitFor({ timeout: 5000 });
+  ctl.conflict = true; const e0 = s.errors.length;
+  await R(page, "histRestore").click();
+  await page.locator(".ink-ed").getByText("Not restored: the page changed").first().waitFor({ timeout: 5000 });
+  s.errors.splice(e0, s.errors.length, ...s.errors.slice(e0).filter((e) => !/409|restore-version/.test(e)));  // the refusal was asked for
+  ok(await inkAt() === 0, `${name}: a refused restore changes nothing`);
+  ctl.noHistory = true;
+  await menu(page, "history");
+  await hist.getByText("No earlier version with a big change").waitFor({ timeout: 5000 });
+  ok(true, `${name}: a page without earlier versions says so`);
+  await R(page, "histClose").click();
+  ctl.noHistory = false;
+  await until(s, async () => hist.isHidden());
+}
+
 // 7. pages: add (+ Undo), remove with/without asking, Removed pages -> Restore
 async function pagesFlow(s, name, mac) {
   const { page } = s;
@@ -1445,6 +1547,7 @@ async function run(name, ctxOpts, phone) {
       await audit(s, `${name} editor`);
       await toolsFlow(s, name, kind);
       await steadyPages(s, name);
+      await historyFlow(s, name);
       await pagesFlow(s, name, false);
       await netFlow(s, name);
       await R(page, "toolPen").click();
@@ -1466,6 +1569,7 @@ async function run(name, ctxOpts, phone) {
     await barFlow(s, name, kind);
     if (!(await pressed(page, "side"))) await R(page, "side").click();
     await steadyPages(s, name);
+    await historyFlow(s, name);
     await pagesFlow(s, name, kind === "mac");
     await netFlow(s, name);
     await backFlow(s, name);

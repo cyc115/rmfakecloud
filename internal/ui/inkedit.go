@@ -37,6 +37,10 @@ func (app *ReactAppWrapper) registerInkEditRoutes(g *gin.RouterGroup) {
 	g.POST("edit/docs/:docid/pages/:n", app.inkEdit(""))
 	g.POST("edit/docs/:docid/pages/:n/undo", app.inkEdit("/undo"))
 	g.GET("edit/docs/:docid/thumbs/:n", app.inkEdit(".png"))
+	// version history: the page's major versions, a picture of one, and putting one back
+	g.GET("edit/docs/:docid/pages/:n/versions", app.inkEdit("/versions"))
+	g.GET("edit/docs/:docid/pages/:n/versions/:version", app.inkEdit(versionImage))
+	g.POST("edit/docs/:docid/pages/:n/restore-version", app.inkEdit("/restore-version"))
 	// pages: insert a blank page after/before page n, remove page n, list and restore removed pages
 	g.POST("edit/docs/:docid/pages/:n/insert", app.inkEdit("/insert"))
 	g.POST("edit/docs/:docid/pages/:n/remove", app.inkEdit("/remove"))
@@ -46,6 +50,11 @@ func (app *ReactAppWrapper) registerInkEditRoutes(g *gin.RouterGroup) {
 
 // docLevel marks a suffix that follows the document, not a page
 const docLevel = "doc:"
+
+// versionImage the suffix of a version's picture; :version is the route's parameter
+const versionImage = "/versions/:version.png"
+
+var inkEditVersionRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // inkEdit forwards GET/POST edit/docs/:docid/pages/:n[suffix] to rm-pages
 // /api/edit/docs/:docid/pages/:n[suffix]?user=<signed-in user>; suffix ".png" (the
@@ -66,7 +75,16 @@ func (app *ReactAppWrapper) inkEdit(suffix string) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "bad document id or page number"})
 			return
 		}
-		target := base + "/api/edit/docs/" + docID + "/pages/" + n + suffix + "?user=" + url.QueryEscape(userID(c))
+		path := suffix
+		if suffix == versionImage {
+			version := c.Param("version")
+			if !inkEditVersionRe.MatchString(version) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "bad version"})
+				return
+			}
+			path = "/versions/" + version + ".png"
+		}
+		target := base + "/api/edit/docs/" + docID + "/pages/" + n + path + "?user=" + url.QueryEscape(userID(c))
 		if doc {
 			target = base + "/api/edit/docs/" + docID + strings.TrimPrefix(suffix, docLevel) + "?user=" + url.QueryEscape(userID(c))
 		}
@@ -108,6 +126,8 @@ func (app *ReactAppWrapper) inkEdit(suffix string) gin.HandlerFunc {
 		}
 		if suffix == ".png" && resp.StatusCode == http.StatusOK {
 			c.Header("Cache-Control", "private, max-age=60")
+		} else if suffix == versionImage && resp.StatusCode == http.StatusOK { // a version never changes
+			c.Header("Cache-Control", "private, max-age=86400")
 		} else {
 			c.Header("Cache-Control", "no-store")
 		}

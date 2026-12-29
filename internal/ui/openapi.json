@@ -9565,6 +9565,440 @@
         }
       }
     },
+    "/ui/api/edit/docs/{docid}/pages/{n}/versions": {
+      "get": {
+        "operationId": "inkEditListVersions",
+        "summary": "A page's earlier versions, only the major ones",
+        "description": "Read-only: checkpoints of the page, newest first, the first one is the page now: the end of each writing session that changed 10 or more strokes or words, the page just before that many (or all) were erased, and what a restore replaced. No LLM call. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "page_id": "9b1c0f7e-2d4a-4e55-8a3b-1f2e3d4c5b6a",
+                  "hash": "ab12000000000000000000000000000000000000000000000000000000000000",
+                  "restorable": true,
+                  "versions": [
+                    {
+                      "version": "ab12000000000000000000000000000000000000000000000000000000000000",
+                      "at": "2026-12-29T03:13:05Z",
+                      "size": 0,
+                      "added": 0,
+                      "erased": 42,
+                      "lost_after": 0,
+                      "current": true
+                    },
+                    {
+                      "version": "cd34000000000000000000000000000000000000000000000000000000000000",
+                      "at": "2026-12-28T22:40:11Z",
+                      "size": 42,
+                      "added": 42,
+                      "erased": 0,
+                      "lost_after": 42,
+                      "current": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document or page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "no such document on the server"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}/versions/{version}": {
+      "get": {
+        "operationId": "inkEditVersionImage",
+        "summary": "A page as it was in one version (PNG)",
+        "description": "Read-only: the page drawn from that version. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "version from the list",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "example": "cd34000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document, page or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "no such version of this page"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}/restore-version": {
+      "post": {
+        "operationId": "inkEditRestoreVersion",
+        "summary": "Restore an earlier version of a page",
+        "description": "WRITES the reMarkable page: puts it back as it was in that version, as a new newest version, only while the page is still at base_hash (else 409). Undo with POST .../undo and the edit_id. No LLM call. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and JSON body come back unchanged (its spec: http://rm-pages.svc/openapi.json).",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "base_hash",
+                  "version"
+                ],
+                "properties": {
+                  "base_hash": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "base_hash": "ab12000000000000000000000000000000000000000000000000000000000000",
+                "version": "cd34000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "hash": "cd34000000000000000000000000000000000000000000000000000000000000",
+                  "edit_id": 9,
+                  "restored": "cd34000000000000000000000000000000000000000000000000000000000000"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The page changed since base_hash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "the page changed since you opened it; reload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/api/edit/docs/{docid}/thumbs/{n}": {
       "get": {
         "operationId": "inkEditThumb",
