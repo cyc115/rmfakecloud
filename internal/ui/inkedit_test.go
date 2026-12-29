@@ -79,7 +79,7 @@ func TestInkEditForwardsAsTheSignedInUser(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{{"POST", "/ui/api/edit/docs/nb-1/pages/3/insert"},
 		{"POST", "/ui/api/edit/docs/nb-1/pages/3/remove"}, {"GET", "/ui/api/edit/docs/nb-1/removed"},
-		{"POST", "/ui/api/edit/docs/nb-1/restore"}, {"GET", "/ui/api/edit/docs/nb-1/pages/3/versions"},
+		{"POST", "/ui/api/edit/docs/nb-1/restore"}, {"GET", "/ui/api/edit/docs/nb-1/pages/3/versions"}, {"GET", "/ui/api/edit/docs/nb-1/pages/3/text"},
 		{"GET", "/ui/api/edit/docs/nb-1/pages/3/versions/" + strings.Repeat("ab", 32)},
 		{"POST", "/ui/api/edit/docs/nb-1/pages/3/restore-version"}} {
 		var b any
@@ -101,6 +101,7 @@ func TestInkEditForwardsAsTheSignedInUser(t *testing.T) {
 		{method: "GET", path: "/api/edit/docs/nb-1/removed", query: "user=mike"},
 		{method: "POST", path: "/api/edit/docs/nb-1/restore", query: "user=mike", body: `{"page_id":"p"}`},
 		{method: "GET", path: "/api/edit/docs/nb-1/pages/3/versions", query: "user=mike"},
+		{method: "GET", path: "/api/edit/docs/nb-1/pages/3/text", query: "user=mike"},
 		{method: "GET", path: "/api/edit/docs/nb-1/pages/3/versions/" + strings.Repeat("ab", 32) + ".png", query: "user=mike"},
 		{method: "POST", path: "/api/edit/docs/nb-1/pages/3/restore-version", query: "user=mike", body: `{"page_id":"p"}`},
 	}

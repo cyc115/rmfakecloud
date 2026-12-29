@@ -63,7 +63,7 @@ function pdf(pages, long) {
 // a PDF file of [page attributes, content] pairs
 function pdfFile(list) {
   const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${list.map((_, i) => `${3 + 2 * i} 0 R`).join(" ")}] /Count ${list.length} >>`];
-  list.forEach(([attrs, c], i) => objs.push(`<< /Type /Page /Parent 2 0 R ${attrs} /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`));
+  list.forEach(([attrs, c], i) => objs.push(`<< /Type /Page /Parent 2 0 R ${attrs} /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`));
   let s = "%PDF-1.4\n";
   const offs = objs.map((o, i) => { const at = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
   const xref = s.length;
@@ -77,6 +77,9 @@ function pdfFile(list) {
 const U = 227 / 72;  // the tablet's units per PDF point
 const RED = "1 0 0", BLUE = "0 0 1";
 const NOTES = { x0: 410, x1: 560, y: 160, pitch: 20 };  // points from the page's top left
+// three printed lines (12 pt Helvetica, 300, 316 and 332 pt from the top) and what rm-pages' /text answers for them
+const PRINT = [[72, 492, "Gold may recover soon"], [72, 476, "said the bank on Friday"], [72, 460, "and more"]];
+const PRINT_LINES = [{"y": 911.0, "h": 41.81, "w": [[-735.92, -660.0, "Gold ", 0], [-644.87, -576.26, "may ", 5], [-562.42, -439.25, "recover ", 9], [-427.49, -349.14, "soon", 17]]}, {"y": 962.31, "h": 40.77, "w": [[-736.55, -670.53, "said ", 23], [-657.32, -606.78, "the ", 28], [-592.53, -512.67, "bank ", 32], [-500.88, -462.58, "on ", 37], [-446.37, -344.91, "Friday", 40]]}, {"y": 1012.75, "h": 40.77, "w": [[-736.39, -676.81, "and ", 48], [-661.67, -579.45, "more", 52]]}];
 const SHAPES = [
   { name: "portrait", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [500, 92, BLUE, 500, 700]] },
   { name: "portrait 2", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [500, 92, BLUE, 500, 700]] },
@@ -89,7 +92,8 @@ const SHAPES = [
   { name: "inserted", attrs: "/MediaBox [0 0 1404 1872]", w: 1404 / U, h: 1872 / U, dot: 38, marks: [[100 * U, 1872 - 100 * U, RED, 100, 100], [300 * U, 1872 - 500 * U, BLUE, 300, 500]] },
   // a column of ruled lines beside text, like the NOTES column of Mike's newspaper (2026-12-29)
   { name: "ruled", attrs: "/MediaBox [0 0 612 792]", w: 612, h: 792, marks: [[100, 692, RED, 100, 100], [300, 92, BLUE, 300, 700]],
-    extra: "0.6 0.7 0.85 RG 0.75 w " + Array.from({ length: 28 }, (_, i) => `${NOTES.x0} ${792 - NOTES.y - NOTES.pitch * i} m ${NOTES.x1} ${792 - NOTES.y - NOTES.pitch * i} l S`).join(" ") },
+    extra: "0.6 0.7 0.85 RG 0.75 w " + Array.from({ length: 28 }, (_, i) => `${NOTES.x0} ${792 - NOTES.y - NOTES.pitch * i} m ${NOTES.x1} ${792 - NOTES.y - NOTES.pitch * i} l S`).join(" ")
+      + " 0 g " + PRINT.map(([x, y, t]) => `BT /F1 12 Tf ${x} ${y} Td (${t}) Tj ET`).join(" ") },
 ];
 // page 1 has a stroke of the tablet: in the document's own PDF, not in base.pdf
 const BAKED = { x0: 100, x1: 250, y: 200 };
@@ -141,6 +145,10 @@ function mockApi(page, log, ctl) {
       ctl.bases.push(+m[1]);
       return route.fulfill({ status: 200, contentType: "application/pdf", body: shapePdf([SHAPES[m[1] - 1]], false) });
     }
+    if ((m = p.match(/^\/edit\/docs\/pdf-ink\/pages\/(\d+)\/text$/))) {
+      ctl.texts = (ctl.texts || 0) + 1;
+      return json({ page_id: "q" + m[1], lines: SHAPES[m[1] - 1].name === "ruled" ? PRINT_LINES : [] });
+    }
     if (!(m = p.match(/^\/edit\/docs\/pdf-ink\/pages\/(\d+)(\/undo)?$/))) return null;
     const n = +m[1], pg = ink[n - 1], sh = SHAPES[n - 1];
     if (req.method() === "GET") return json({ doc_id: "pdf-ink", title: "AI pdf-ink test", path: "", n, page_count: SHAPES.length, page_id: "q" + n, hash: pg.hash,
@@ -155,6 +163,10 @@ function mockApi(page, log, ctl) {
     if (body.base_hash !== pg.hash) { entry.status = 409; return json({ error: "the page changed" }, 409); }
     before[++editId] = pg.strokes;
     pg.strokes = [...pg.strokes.filter((k) => !(body.erase || []).includes(k.id)), ...(body.add || []).map((a) => {
+      if (a.g) {
+        const [x, y, w, h] = a.g.r;
+        return { id: "2:" + ++strokeSeq, by: "editor", box: a.g.r, seg: [{ c: "rgb(255,237,117)", w: h, o: 0.45, p: [x, y + h / 2, x + w, y + h / 2], k: "rect" }] };
+      }
       const xy = a.p.filter((_, i) => i % 3 < 2), xs = xy.filter((_, i) => !(i % 2)), ys = xy.filter((_, i) => i % 2);
       return { id: "2:" + ++strokeSeq, by: "web", box: [Math.min(...xs), Math.min(...ys) - 4, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys) + 8],
         seg: [{ c: "rgb(0,0,0)", w: 3.6, o: 1, p: xy }] };
@@ -427,7 +439,7 @@ async function drawLine(page, y, x0 = -300) {
 }
 async function goPage(s, n) {
   const { page } = s;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 9; i++) {
     const cur = Number((await R(page, "pageNo").textContent()).split("/")[0]);
     if (cur === n) break;
     const btn = R(page, cur < n ? "next" : "prev");
@@ -1007,6 +1019,69 @@ async function linesFlow(s, name, kind) {
   await inkLanded(s);
 }
 
+// 6a2. the highlighter on printed words: whole words, over lines, erased and undone; freehand beside text or
+// when switched off
+async function snapFlow(s, name, kind) {
+  const { page, ctl } = s, last = SHAPES.length, sh = SHAPES[last - 1];
+  const at = (x, y) => canvasBox(page).then((c) => pdfAt(c, sh, x, y));
+  const step = async (pt) => (await canvasBox(page)).width / sh.w * pt / 8;  // a stroke of pt points, in 8 steps
+  const yellow = async (x, y) => page.evaluate(([x, y, w]) => {
+    const c = document.querySelector('.ink-ed [data-r="base"]'), k = c.width / w, d = c.getContext("2d").getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+    return d[0] > 240 && d[1] > 225 && d[2] < 225; }, [x, y, sh.w]);
+  const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.6);
+  const band = (l, i, j) => { const { y, h, w } = PRINT_LINES[l]; return [w[i][0] - h / 6, y, w[j][1] - w[i][0] + h / 3, h]; };
+  await goPage(s, last);
+  await inkLanded(s);
+  await R(page, "hl").click();
+  ok(await until(s, () => ctl.texts > 0), `${name}: highlighter: the page's words are asked for once it is picked`);
+  const sn = R(page, "optsSnap");
+  ok(await sn.isVisible() && await sn.getAttribute("aria-pressed") === "true", `${name}: highlighter: its pill has Snap to text, on`);
+  ok(await sn.evaluate((b) => { const r = document.createRange(); r.selectNodeContents(b); const t = r.getBoundingClientRect(), o = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return t.left >= o.left + 4 && t.right <= o.right - 4 && o.right <= p.right; }),
+    `${name}: highlighter: the label fits its button, the button its pill`);
+  await audit(s, `${name} highlighter on a PDF`);
+  await page.waitForTimeout(150);
+  let k = saves(s).length;
+  await pdfPen(s, kind, await at(80, 297), await step(40), await step(4));  // from inside "Gold" to inside "may", not level
+  let r = await save(s, k), a = (r && r.body.add) || [];
+  ok(r && r.status === 200 && a.length === 1 && a[0].t === "highlighter" && a[0].g && a[0].g.s === "Gold may" && a[0].g.i === 0, `${name}: highlighter: snaps to whole words (${JSON.stringify(a.map((x) => x.g))})`);
+  ok(a[0] && a[0].g && near(a[0].g.r, band(0, 0, 1)), `${name}: highlighter: the band the tablet would draw`);
+  ok(await yellow(75, 290.5) && !(await yellow(75, 304.5)) && !(await yellow(300, 295)), `${name}: highlighter: the words are yellow, not what is beside them`);
+  await savedDot(s);
+  k = saves(s).length;
+  await pdfPen(s, kind, await at(100, 297), await step(-15), await step(32));  // from "may" down two lines, to "and"
+  r = await save(s, k); a = (r && r.body.add) || [];
+  ok(JSON.stringify(a.map((x) => x.g && x.g.s)) === JSON.stringify(["recover soon", "said the bank on Friday", "and"]),
+    `${name}: highlighter: dragged down it takes the lines between, a piece each, "may" not twice (${JSON.stringify(a.map((x) => x.g && x.g.s))})`);
+  await savedDot(s);
+  await page.screenshot({ path: `${out}/${name}-snap.png` });
+  const strokes = () => ctl.ink[last - 1].strokes.length, n1 = strokes();
+  await R(page, "undo").click();
+  ok(await until(s, () => strokes() === n1 - a.length), `${name}: highlighter: one undo takes all its lines back`);
+  await savedDot(s);
+  k = saves(s).length;
+  await R(page, "toolErase").click();
+  await pdfPen(s, kind, await at(80, 297), await step(8));
+  r = await save(s, k);
+  ok(r && r.body.erase.length === 1 && await until(s, async () => !(await yellow(75, 290.5))), `${name}: highlighter: the eraser removes the highlighted words`);
+  await savedDot(s);
+  await R(page, "hl").click();
+  k = saves(s).length;
+  await pdfPen(s, kind, await at(100, 500), await step(100));  // nothing printed there
+  r = await save(s, k);
+  ok(r && r.body.add.length === 1 && !r.body.add[0].g && r.body.add[0].p.length > 6, `${name}: highlighter: beside the text it draws freehand`);
+  await savedDot(s);
+  await sn.click();
+  ok(await sn.getAttribute("aria-pressed") === "false", `${name}: highlighter: Snap to text can be switched off`);
+  k = saves(s).length;
+  await pdfPen(s, kind, await at(80, 313), await step(60));
+  r = await save(s, k);
+  ok(r && r.body.add.length === 1 && !r.body.add[0].g, `${name}: highlighter: then it draws freehand on the text too`);
+  await savedDot(s);
+  await sn.click();
+  await goPage(s, 3);
+  await inkLanded(s);
+}
+
 // 6b. Version history: list, picture, Restore, Undo; Close, Escape and the browser's Back close it
 async function historyFlow(s, name) {
   const { page, ctl } = s;
@@ -1290,19 +1365,19 @@ const pdfDark = (page, sh, x, y) => page.evaluate(([x, y, w]) => {
   return v;
 }, [x, y, sh.w]);
 // 112 px to the right from a point on screen: the mouse, or the Pencil on the iPad
-async function pdfPen(s, kind, [x, y], dx = 14) {
+async function pdfPen(s, kind, [x, y], dx = 14, dy = 0) {
   const { page } = s;
   if (kind !== "ipad") {
     await page.mouse.move(x, y); await page.mouse.down();
-    for (let i = 1; i <= 8; i++) await page.mouse.move(x + i * dx, y);
+    for (let i = 1; i <= 8; i++) await page.mouse.move(x + i * dx, y + i * dy);
     await page.mouse.up();
     return;
   }
   s.cdp = s.cdp || await s.ctx.newCDPSession(page);
   const pen = (type, x, y) => s.cdp.send("Input.dispatchMouseEvent", { type, x, y, pointerType: "pen", button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, force: 0.5 });
   await pen("mousePressed", x, y);
-  for (let i = 1; i <= 8; i++) await pen("mouseMoved", x + i * dx, y);
-  await pen("mouseReleased", x + 8 * dx, y);
+  for (let i = 1; i <= 8; i++) await pen("mouseMoved", x + i * dx, y + i * dy);
+  await pen("mouseReleased", x + 8 * dx, y + 8 * dy);
 }
 const redMark = (page) => findMark(page, "red");
 
@@ -1483,6 +1558,7 @@ async function pdfFlow(s, name, kind) {
     ok(t && t.s === "on the page" && Math.abs(t.y - 300 * U) < 6 && Math.abs(t.x - inkX(SHAPES[2], 200)) < 6, `${name}: PDF: typed text is sent for the tapped place (${t && JSON.stringify(t)})`);
     await savedDot(s); }
   await linesFlow(s, name, kind);
+  await snapFlow(s, name, kind);
   await R(page, "toolPen").click();
   // the page without strokes fails to load once: the page stays, and the next save fetches it again
   await page.reload();

@@ -9150,6 +9150,39 @@
                             "type": "number"
                           },
                           "description": "x, y, pressure (0..1) triples in page units"
+                        },
+                        "g": {
+                          "type": "object",
+                          "required": [
+                            "s",
+                            "r"
+                          ],
+                          "description": "PDFs only, with t = highlighter: highlight these printed words the way the tablet's own snapping highlighter does (read by the reading notes like one made there). One entry per printed line; p is then its middle line, two points.",
+                          "properties": {
+                            "s": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000,
+                              "description": "The words of one line"
+                            },
+                            "r": {
+                              "type": "array",
+                              "minItems": 4,
+                              "maxItems": 4,
+                              "items": {
+                                "type": "number"
+                              },
+                              "description": "x, y, width, height in page units: from GET .../text, the line's y and h, from h/6 left of the first word to h/6 right of the last"
+                            },
+                            "i": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "description": "Number of the first character on the PDF page (the first word's fourth value)"
+                            }
+                          }
                         }
                       }
                     }
@@ -9317,8 +9350,8 @@
     "/ui/api/edit/docs/{docid}/pages/{n}/base.pdf": {
       "get": {
         "operationId": "inkEditBasePDF",
-        "summary": "A page without its pen strokes, as a PDF",
-        "description": "Page n without the pen strokes: what the editor draws the strokes on. Read-only, `Cache-Control: no-store`. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status, content type and body come back unchanged (its errors are JSON).",
+        "summary": "A page without its ink, as a PDF",
+        "description": "Page n without pen strokes and text highlights: what the editor draws them on. Read-only, `Cache-Control: no-store`. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status, content type and body come back unchanged (its errors are JSON).",
         "tags": [
           "documents"
         ],
@@ -9367,6 +9400,183 @@
                   "format": "binary"
                 },
                 "example": "(PDF bytes)"
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "missing or incorrect token"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad id or page number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad document id or page number"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "rm-pages did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rm-pages did not answer: connection refused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RM_PAGES_URL not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "editing needs rm-pages (RM_PAGES_URL is not set)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/api/edit/docs/{docid}/pages/{n}/text": {
+      "get": {
+        "operationId": "inkEditPageText",
+        "summary": "The words printed on a PDF page and where they are",
+        "description": "What the highlighter snaps to: the PDF's own text on page n, line by line, in the page units of the strokes; no lines for a scan. Read-only, `Cache-Control: no-store`. Forwarded to rm-pages (RM_PAGES_URL) as the signed-in user; rm-pages' status and body come back unchanged.",
+        "tags": [
+          "documents"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webJwt": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "docid",
+            "in": "path",
+            "required": true,
+            "description": "Document id (uuid)",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "example": "7ab9dca6-4ab8-464e-b49d-66a14f3ccbf5"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "Page number, 1-based, in reading order",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 41
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lines.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "page_id",
+                    "lines"
+                  ],
+                  "properties": {
+                    "page_id": {
+                      "type": "string"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "y",
+                          "h",
+                          "w"
+                        ],
+                        "properties": {
+                          "y": {
+                            "type": "number",
+                            "description": "Top of the band the tablet's highlighter would draw on the line"
+                          },
+                          "h": {
+                            "type": "number",
+                            "description": "That band's height"
+                          },
+                          "w": {
+                            "type": "array",
+                            "description": "Its words: [left, right, \"word \" with the space that follows it, number of its first character on the page]",
+                            "items": {
+                              "type": "array",
+                              "minItems": 4,
+                              "maxItems": 4,
+                              "items": {
+                                "type": [
+                                  "number",
+                                  "string"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "page_id": "6f0a7c1e-0000-4000-8000-000000000001",
+                  "lines": [
+                    {
+                      "y": 257.64,
+                      "h": 42.92,
+                      "w": [
+                        [
+                          -736.0,
+                          -657.1,
+                          "Gold ",
+                          0
+                        ],
+                        [
+                          -646.5,
+                          -571.9,
+                          "may",
+                          5
+                        ]
+                      ]
+                    }
+                  ]
+                }
               }
             }
           },
