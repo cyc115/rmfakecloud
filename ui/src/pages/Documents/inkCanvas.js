@@ -120,7 +120,7 @@ const HTML = `
 // without its strokes),
 // pdf(again) (a promise of the document's pdf.js PDFDocumentProxy, again: past the browser's copy: the page image shown
 // until the strokes land; not asked for while pages show from their saved copy),
-// onTool(reading) (the tool changed between reading and writing), onPage(n), onClose(changed), onBack(), onInfo({pages}),
+// onTool(reading) (the tool changed between reading and writing), onPage(n, auto) (auto: not a page Mike turned), onClose(changed), onBack(), onInfo({pages}),
 // onSaved(), onDownload("pdf" | "rmdoc").
 export function mountInkEditor(root, opts) {
   const { docId, api, thumb, onPage, onClose } = opts;
@@ -452,7 +452,7 @@ export function mountInkEditor(root, opts) {
       const doc = await p;
       if (tok !== bgTok || closed) return;
       const pdfNo = (m) => (pdfAt ? pdfAt[m - 1] || 0 : m >= 1 && m <= doc.numPages ? m : 0);
-      if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount); return; } }
+      if (!pageCount) { pageCount = doc.numPages; heads(); refreshButtons(); strip(); if (n > pageCount) { go(pageCount, true); return; } }
       if (k !== n || !needsImage() || !pdfNo(k)) return;
       await drawPage(doc, pdfNo(k), k, tok, !!b && !b.doc);
       if (tok !== bgTok || closed) return;
@@ -922,19 +922,20 @@ export function mountInkEditor(root, opts) {
     return e && e.name === "AbortError" ? "no answer in " + Math.round(LOAD_TIMEOUT_MS / 1000) + " s: the connection home is slow or down"
       : "the connection home dropped";
   }
-  async function go(m) {
+  // false: this page's strokes could be neither sent nor kept, so it stays
+  async function go(m, auto) {
     const c = count();
     if (m < 1 || (c && m > c) || m === n) return;
     // what is not saved yet goes on by itself: sent now, or later from the outbox
     if (changes() && !keep() && !(await saver.flush())) {
       banner("This page is not saved yet. Trying again; turn the page once it says Saved.", failedLoad ? retryLoad : null);
-      return;
+      return false;
     }
     const pending = changes() > 0;
     if (pending && view && fresh) saver.flush();
     enterPage(m);
     if (pending && !saver.busy) sendAll(api);
-    if (onPage) onPage(n);
+    if (onPage) onPage(n, auto);
   }
   // show page m at once (its strokes as last seen, else the PDF image) and ask for its ink after
   // INK_DELAY_MS (at once while writing, or with now); returns the ink load when now
@@ -1330,11 +1331,12 @@ export function mountInkEditor(root, opts) {
     if (loose()) await sendAll(api);
     if (loose()) { banner("Strokes on another page are not sent yet. Try again in a moment."); return; }
     pageBusy = true; setStatus(what + "…");
+    const had = pageCount;
     try {
       const to = await fn();
       changed = true;
       refreshPdf();
-      if (onPage) onPage(to);
+      if (onPage) onPage(to, pageCount < had);  // a removed page is no place to go Back to
       await enterPage(to, true);
       return true;
     } catch (e) {
@@ -1344,7 +1346,7 @@ export function mountInkEditor(root, opts) {
       else if (shift) {  // some of several pages went before it failed
         refreshPdf();
         const to = Math.min(n, pageCount);
-        if (onPage) onPage(to);
+        if (onPage) onPage(to, true);
         await enterPage(to, true); setStatus(why);
       }
       return false;

@@ -21,7 +21,8 @@ const Login = () => {
     let payload = { email: username, password };
     try {
       await loginUser(dispatch, payload);
-      history.push("/documents"); //TODO: usenavigate or return redirect
+      // to the address that asked for the login (PrivateRoute), and Back does not return to this form
+      history.replace(history.location.state?.from || "/documents");
     } catch (error) {
       console.log(error);
     }

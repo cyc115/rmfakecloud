@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useHistory, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
 import apiService from "../../services/api.service";
 import Spinner from "../../components/Spinner";
@@ -332,12 +333,25 @@ function PageRunsPane({ pipeline }) {
   );
 }
 
+const TABS = [["preview", "Preview"], ["moves", "Moves"], ["runs", "Runs"], ["pages", "Page checks"]];
+
+// The address keeps the tab (?tab=moves) and the rule being edited (?rule=<id>, ?rule=new), so both can be
+// linked to and Back closes the editor.
 export default function Automation() {
+  const history = useHistory();
+  const query = new URLSearchParams(useLocation().search);
+  const ruleParam = query.get("rule");
+  const tab = TABS.some(([k]) => k === query.get("tab")) ? query.get("tab") : "preview";
+  const searchWith = (patch) => {
+    const q = new URLSearchParams(history.location.search);
+    for (const [k, v] of Object.entries(patch)) if (v) q.set(k, v); else q.delete(k);
+    return `?${q}`;
+  };
+  const setTab = (k) => history.replace({ search: searchWith({ tab: k }), state: history.location.state });
   const [config, setConfig] = useState(null);
   const [view, setView] = useState(null);
   const [log, setLog] = useState({ moves: [], runs: [] });
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState("preview");
   const [plan, setPlan] = useState(null);
   // partial: the plan covers one rule or an unsaved draft, not the whole sweep
   const [planPartial, setPlanPartial] = useState(false);
@@ -393,6 +407,26 @@ export default function Automation() {
     }, 30000);
     return () => clearInterval(timer);
   }, [refresh, refreshPipeline]);
+
+  // the editor follows the address
+  const draft = useRef(null); // what + New starts from
+  const ready = !!config && !!view;
+  useEffect(() => {
+    if (!ready) return;
+    if (!ruleParam) { setDrawer((d) => (d.open ? { ...d, open: false } : d)); return; }
+    const all = configRef.current.rules;
+    const index = all.findIndex((r) => r.id === ruleParam);
+    if (index < 0 && ruleParam !== "new") {
+      toast.warn("That rule is gone.");
+      history.replace({ search: searchWith({ rule: "" }) });
+      return;
+    }
+    const rule = index >= 0 ? all[index] : draft.current || newPageRule(pipeline && pipeline.defaults);
+    draft.current = null;
+    loadWatchables();
+    setDrawer({ open: true, rule: JSON.parse(JSON.stringify(rule)), index });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ruleParam, ready]);
 
   if (error && !config) {
     return <div className="ao"><div className="ao-wrap"><div className="ao-alert">{error}</div></div></div>;
@@ -531,10 +565,15 @@ export default function Automation() {
   };
 
   const openDrawer = (rule, index) => {
-    loadWatchables();
-    setDrawer({ open: true, rule: JSON.parse(JSON.stringify(rule)), index });
+    draft.current = index < 0 ? rule : null;
+    history.push({ search: searchWith({ rule: index < 0 ? "new" : rule.id }), state: { opened: true } });
   };
-  const closeDrawer = () => setDrawer((d) => ({ ...d, open: false }));
+  // toTab: show that tab next
+  const closeDrawer = (toTab) => {
+    if (!new URLSearchParams(history.location.search).has("rule")) return;
+    if (history.location.state?.opened && !toTab) history.goBack();
+    else history.replace({ search: searchWith({ rule: "", ...(toTab && { tab: toTab }) }) });
+  };
   const saveRule = async (rule) => {
     // page rules keep their place names as they are (no folder lookup)
     const named = isPageRule(rule) ? rule : withDisplayNames(rule, folders);
@@ -686,7 +725,7 @@ export default function Automation() {
         {/* history */}
         <div className="ao-card" ref={activityRef}>
           <div className="ao-tabs" role="tablist">
-            {[["preview", "Preview"], ["moves", "Moves"], ["runs", "Runs"], ["pages", "Page checks"]].map(([k, l]) => (
+            {TABS.map(([k, l]) => (
               <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
             ))}
             <span className="right">
@@ -706,14 +745,13 @@ export default function Automation() {
 
       <RuleEditor open={drawer.open} initial={drawer.rule} isNew={drawer.index < 0} folders={folders}
         watchables={watchables} watchablesError={watchablesError} onRetryWatchables={loadWatchables} pipelineDefaults={pipeline && pipeline.defaults}
-        otherRules={otherRules} onCancel={closeDrawer} onSave={saveRule}
+        otherRules={otherRules} onCancel={() => closeDrawer()} onSave={saveRule}
         onDelete={() => deleteRule(drawer.rule && drawer.rule.id)}
         onShowPreview={(p, label) => {
           setPlan(p);
           setPlanLabel(label || "");
           setPlanPartial(true);
-          setTab("preview");
-          closeDrawer();
+          closeDrawer("preview");
           setTimeout(() => activityRef.current && activityRef.current.scrollIntoView({ behavior: "smooth" }), 50);
         }} />
     </div>
