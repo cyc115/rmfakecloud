@@ -110,7 +110,11 @@ const HTML = `
   <div data-r="dialog" role="dialog" aria-modal="true" hidden><b data-r="dlgTitle"></b><p data-r="dlgText"></p>
     <div class="ie-row"><button data-r="dlgCancel">Cancel</button><button data-r="dlgOk" class="danger">Remove</button></div></div>
   <div data-r="removed" role="dialog" aria-label="Removed pages" hidden><div class="ie-row"><b data-r="removedTitle">Removed pages</b>
-    <button data-r="removedClose">Close</button></div><div data-r="removedList"></div></div>`;
+    <button data-r="removedClose">Close</button></div><div data-r="removedList"></div></div>
+  <div data-r="history" role="dialog" aria-label="Version history" hidden><div class="ie-row"><b data-r="histTitle">Version history</b>
+    <button data-r="histClose">Close</button></div><div class="ie-hist"><div data-r="histList" role="listbox" aria-label="Versions"></div>
+    <div class="ie-shot"><div data-r="histShot"><img data-r="histImg" alt=""><span data-r="histMsg"></span></div>
+    <button data-r="histRestore">Restore this version</button></div></div></div>`;
 
 // mountInkEditor(root, opts) -> {close, leave, flush, go(n), slots: {tags}}
 // opts: docId, page, api (base URL of the edit routes, "/ui/api"), thumb(k, w) (a page image for the
@@ -121,7 +125,8 @@ const HTML = `
 // pdf(again) (a promise of the document's pdf.js PDFDocumentProxy, again: past the browser's copy: the page image shown
 // until the strokes land; not asked for while pages show from their saved copy),
 // onTool(reading) (the tool changed between reading and writing), onPage(n, auto) (auto: not a page Mike turned), onClose(changed), onBack(), onInfo({pages}),
-// onSaved(), onDownload("pdf" | "rmdoc").
+// onSaved(), onDownload("pdf" | "rmdoc"); onPanel(open): a panel opened (Back should close it: closePanel()) or
+// closed, resolves once the address says so.
 export function mountInkEditor(root, opts) {
   const { docId, api, thumb, onPage, onClose } = opts;
   const unified = !!opts.unified, isPdf = !!opts.pdfDoc;
@@ -712,6 +717,7 @@ export function mountInkEditor(root, opts) {
   async function undo() {
     if (saver.busy || undoing) return;
     const h = undoStack[undoStack.length - 1]; if (!h) return;
+    if (h.restored) return undoRestore(h);
     if (h.kind !== "saved") {
       undoStack.pop();
       redoStack.push(h);
@@ -1482,7 +1488,7 @@ export function mountInkEditor(root, opts) {
   }
   function hideMenu() {
     const m = root.querySelector('[data-r="menu"]'); if (m) m.hidden = true;
-    const sc = root.querySelector('[data-r="scrim"]'); if (sc && $("dialog").hidden && $("removed").hidden) sc.hidden = true;
+    const sc = root.querySelector('[data-r="scrim"]'); if (sc && $("dialog").hidden && $("removed").hidden && $("history").hidden) sc.hidden = true;
     if (mode && isDraw(tool) && $("opts").hidden && !closed) showOpts(tool);  // the pill made way for the menu
   }
   function pageMenu() {
@@ -1498,6 +1504,7 @@ export function mountInkEditor(root, opts) {
         "-",
         { act: "removed", icon: "↺", label: "Removed pages" + (gone ? " (" + gone + ")" : ""), fn: showRemoved });
     }
+    if (view && view.hash) items.push({ act: "history", icon: "◷", label: "Version history", fn: showHistory });
     if (mode !== "phone") {
       if (items.length) items.push("-");
       items.push({ act: "zoom", icon: "⤢", label: zoom > 1 ? "Fit the page" : "Zoom in", fn: toggleZoom });
@@ -1532,8 +1539,21 @@ export function mountInkEditor(root, opts) {
     if (!$("dialog").hidden) { $("dlgCancel").click(); return true; }
     if (sel.size && $("menu").hidden) { clearSel(); return true; }
     if (!$("menu").hidden) { hideMenu(); return true; }
-    if (!$("removed").hidden) { $("removed").hidden = true; hideMenu(); return true; }
+    if (panel()) { closePanel(); return true; }
     return false;
+  }
+
+  // Removed pages and Version history: one open at a time; the browser's Back closes it too
+  const panel = () => ["removed", "history"].map($).find((p) => !p.hidden);
+  function openPanel(name) {
+    $(name).hidden = false; $("scrim").hidden = false; $("scrim").classList.add("dim");
+    if (opts.onPanel) opts.onPanel(true);
+  }
+  // viaBack: the address is back already
+  async function closePanel(viaBack) {
+    const p = panel(); if (!p) return;
+    p.hidden = true; hideMenu();
+    if (opts.onPanel && !viaBack) await opts.onPanel(false);
   }
 
   // a confirm box of our own (no window.confirm: it blocks the page and can't be styled)
@@ -1561,10 +1581,10 @@ export function mountInkEditor(root, opts) {
   }
 
   async function showRemoved() {
-    const box = $("removed"), list = $("removedList");
+    const list = $("removedList");
     $("removedTitle").textContent = "Removed pages · " + (view ? view.title : "");
     list.textContent = "Loading…";
-    box.hidden = false; $("scrim").hidden = false; $("scrim").classList.add("dim");
+    openPanel("removed");
     let j;
     try {
       const r = await fetch(docUrl("removed"), { cache: "no-store" });
@@ -1582,11 +1602,109 @@ export function mountInkEditor(root, opts) {
       row.innerHTML = '<i class="ie-sheet"></i><span><b></b><small></small></span><button>Restore</button>';
       row.querySelector("b").textContent = "Was page " + p.was_page;
       row.querySelector("small").textContent = (day ? "removed " + day + " · " : "") + (p.strokes ? p.strokes + " stroke" + (p.strokes > 1 ? "s" : "") : "blank");
-      row.querySelector("button").onclick = async () => { box.hidden = true; hideMenu(); await restore(p.page_id); };
+      row.querySelector("button").onclick = async () => { await closePanel(); await restore(p.page_id); };
       list.append(row);
     }
   }
-  $("removedClose").onclick = () => { $("removed").hidden = true; hideMenu(); };
+  $("removedClose").onclick = () => closePanel();
+
+  // --- version history: the page's major versions (rm-pages picks them), a picture of each, Restore --------
+  const when = (iso) => {
+    const d = new Date(iso), today = new Date(), day = (x) => x.toDateString();
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    if (day(d) === day(today)) return "Today, " + time;
+    if (day(d) === day(yesterday)) return "Yesterday, " + time;
+    return d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) }) + ", " + time;
+  };
+  let histAsk = 0;  // a panel closed or opened again: older answers are not for it
+  async function showHistory() {
+    const ask = ++histAsk, k = n, list = $("histList"), img = $("histImg"), msg = $("histMsg"), btn = $("histRestore");
+    const gone = () => closed || ask !== histAsk || $("history").hidden || n !== k;
+    $("histTitle").textContent = "Version history · page " + k;
+    list.textContent = "Loading…"; msg.textContent = ""; img.hidden = true; btn.hidden = true;
+    openPanel("history");
+    let j;
+    try {
+      // what is not saved yet goes first: it belongs to the page as it is now
+      if (changes() && !(await saver.flush())) throw new Error("this page is not saved yet");
+      if (gone()) return;
+      const r = await fetch(url(k) + "/versions", { cache: "no-store" });
+      j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    } catch (e) { if (!gone()) list.textContent = "Could not list them: " + e.message; return; }
+    if (gone()) return;
+    list.textContent = "";
+    if (j.versions.length < 2) {
+      const p = document.createElement("p"); p.className = "ie-none";
+      p.textContent = "No earlier version with a big change. Small changes are not listed.";
+      list.append(p);
+    }
+    const show = (v, row) => {
+      for (const o of list.querySelectorAll("button")) o.setAttribute("aria-selected", String(o === row));
+      const src = url(k) + "/versions/" + v.version;
+      msg.textContent = "Loading…"; img.hidden = true;
+      img.onload = () => { if (!gone()) { msg.textContent = ""; img.hidden = false; } };
+      img.onerror = () => { if (!gone()) msg.textContent = "No picture of this version."; };
+      img.alt = "The page, " + (v.current ? "now" : when(v.at)); img.src = src;
+      btn.hidden = v.current || !j.restorable || !(view && view.editable);
+      btn.onclick = () => restoreVersion(k, j.hash, v);
+    };
+    const rows = j.versions.map((v) => {
+      const row = document.createElement("button"); row.className = "ie-ver"; row.setAttribute("role", "option"); row.dataset.version = v.version;
+      row.innerHTML = "<b></b><small></small>";
+      row.querySelector("b").textContent = v.current ? "Now" : when(v.at);
+      const diff = [v.added && "+" + v.added, v.erased && "−" + v.erased].filter(Boolean).join(" ");
+      row.querySelector("small").textContent = v.lost_after ? "before " + v.lost_after + (v.lost_after > 1 ? " strokes were" : " stroke was") + " erased"
+        : diff ? diff + (v.added + v.erased > 1 ? " strokes" : " stroke") : v.size ? "" : "blank";
+      row.onclick = () => show(v, row);
+      list.append(row);
+      return row;
+    });
+    if (rows.length) { const i = rows.length > 1 ? 1 : 0; show(j.versions[i], rows[i]); }
+  }
+  $("histClose").onclick = () => closePanel();
+  async function restoreVersion(k, hash, v) {
+    if (undoing || saver.busy || k !== n) return;
+    undoing = true; refreshButtons(); setStatus("Restoring…");
+    await closePanel();
+    let h = null, why = "";
+    try {
+      const j = await post(url(k) + "/restore-version", { base_hash: hash, version: v.version });
+      h = { kind: "saved", editId: j.edit_id, restored: true };
+      changed = true;
+      if (k === n) { undoStack.push(h); redoStack = []; await otherInk(); }
+    } catch (e) { why = e.message; if (k === n) await load(true); }
+    undoing = false; refreshButtons();
+    if (closed || k !== n) return;
+    if (!h) { setStatus("Not restored: " + why); banner("Not restored: " + why); return; }
+    state = "saved"; idleStatus();
+    pageToast("Restored the page from " + when(v.at), () => {
+      if (undoStack[undoStack.length - 1] === h) undo(); else setStatus("You wrote since then: use the undo button.");
+    });
+  }
+  // a restore undone: the page as it was before it
+  async function undoRestore(h) {
+    const k = n;
+    undoing = true; refreshButtons(); setStatus("Undoing…");
+    let said = "Undone.";
+    try {
+      await post(url(k) + "/undo", { edit_id: h.editId });
+      changed = true;
+      if (k === n) { undoStack.pop(); await otherInk(); }
+    } catch (e) { said = "Undo failed: " + e.message; if (k === n) await load(true); }
+    undoing = false; refreshButtons();
+    if (!closed && k === n) setStatus(said);
+  }
+  // the whole page is another one now: its strokes, typed text, image and thumbnail
+  async function otherInk() {
+    bases.delete(n);
+    if (!isPdf) { bgImg = null; pdfIds.delete(n); pdfP = null; pdfAt = null; pdfOld = true; }
+    await load(true);
+    if (!isPdf && needsImage()) drawBg(n);
+    const im = stripImgs[n - 1];
+    if (im && im.naturalWidth) im.src = thumb(n, 200) + "?v=" + Date.now();
+  }
 
   listen(window, "resize", () => { layout(); strip(); });
   // leaving the page: send what is not saved yet (keepalive survives the unload)
@@ -1604,5 +1722,5 @@ export function mountInkEditor(root, opts) {
   setTool(tool, true);
   setTimeout(() => { const t = $("toast"); if (t) t.style.opacity = "0"; }, 6000);
   enterPage(n, true);
-  return { close, leave, flush: () => saver.flush(), go, slots: { tags: $("tagsSlot") } };
+  return { close, leave, closePanel, flush: () => saver.flush(), go, slots: { tags: $("tagsSlot") } };
 }

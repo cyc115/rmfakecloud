@@ -9,7 +9,7 @@ import "./inkCanvas.css";
 // goes in its bar; onBack: ‹ to the folder); else the phone's editor over its reader.
 // loadPdf(): a promise of the document's PDF (pdf.js), whose page shows until the strokes land; asked for
 // when a page needs it, again after pages were added or removed. pdfDoc: it is a PDF, loadBase(n, hash) its page n without strokes. onPage(n): the page turned; onInfo({pages});
-// onTool(reading); onClose(changed): the phone's Done; onReady(editor): go(n) turns the page.
+// onPanel(open): Removed pages or Version history opened or closed; onTool(reading); onClose(changed): the phone's Done; onReady(editor): go(n) turns the page.
 export default function InkEditor({ file, page, title, path, unified, pen, tags, loadPdf, pdfDoc, loadBase, ...on }) {
   const root = useRef(null);
   const cb = useRef(on);
@@ -26,7 +26,7 @@ export default function InkEditor({ file, page, title, path, unified, pen, tags,
       thumb: (k) => `${api}/edit/docs/${encodeURIComponent(file.id)}/thumbs/${k}`,
       pdf: loadPdf,
       onPage: tell("onPage"), onInfo: tell("onInfo"), onTool: tell("onTool"),
-      onClose: tell("onClose"), onBack: tell("onBack"), onDownload: tell("onDownload"),
+      onClose: tell("onClose"), onBack: tell("onBack"), onDownload: tell("onDownload"), onPanel: tell("onPanel"),
     });
     setSlot(ed.slots.tags);
     tell("onReady")(ed);

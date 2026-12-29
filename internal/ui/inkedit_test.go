@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -78,7 +79,9 @@ func TestInkEditForwardsAsTheSignedInUser(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{{"POST", "/ui/api/edit/docs/nb-1/pages/3/insert"},
 		{"POST", "/ui/api/edit/docs/nb-1/pages/3/remove"}, {"GET", "/ui/api/edit/docs/nb-1/removed"},
-		{"POST", "/ui/api/edit/docs/nb-1/restore"}} {
+		{"POST", "/ui/api/edit/docs/nb-1/restore"}, {"GET", "/ui/api/edit/docs/nb-1/pages/3/versions"},
+		{"GET", "/ui/api/edit/docs/nb-1/pages/3/versions/" + strings.Repeat("ab", 32)},
+		{"POST", "/ui/api/edit/docs/nb-1/pages/3/restore-version"}} {
 		var b any
 		if c.method == "POST" {
 			b = map[string]any{"page_id": "p"}
@@ -97,6 +100,9 @@ func TestInkEditForwardsAsTheSignedInUser(t *testing.T) {
 		{method: "POST", path: "/api/edit/docs/nb-1/pages/3/remove", query: "user=mike", body: `{"page_id":"p"}`},
 		{method: "GET", path: "/api/edit/docs/nb-1/removed", query: "user=mike"},
 		{method: "POST", path: "/api/edit/docs/nb-1/restore", query: "user=mike", body: `{"page_id":"p"}`},
+		{method: "GET", path: "/api/edit/docs/nb-1/pages/3/versions", query: "user=mike"},
+		{method: "GET", path: "/api/edit/docs/nb-1/pages/3/versions/" + strings.Repeat("ab", 32) + ".png", query: "user=mike"},
+		{method: "POST", path: "/api/edit/docs/nb-1/pages/3/restore-version", query: "user=mike", body: `{"page_id":"p"}`},
 	}
 	if len(*calls) != len(want) {
 		t.Fatalf("calls: %+v", *calls)
@@ -117,7 +123,7 @@ func TestInkEditNeedsALoginAndValidIDs(t *testing.T) {
 	}
 	tok := a.token("mike", true)
 	for _, p := range []string{"/ui/api/edit/docs/nb-1/pages/0", "/ui/api/edit/docs/nb-1/pages/x",
-		"/ui/api/edit/docs/a.b/pages/1"} {
+		"/ui/api/edit/docs/a.b/pages/1", "/ui/api/edit/docs/nb-1/pages/1/versions/root"} {
 		if code, _ := a.do("GET", p, tok, nil); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", p, code)
 		}

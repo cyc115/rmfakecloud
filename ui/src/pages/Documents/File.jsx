@@ -340,6 +340,18 @@ export default function FileViewer({ file, onSelect }) {
     setPage(n);
     setAddress(n, auto);
   };
+  // Removed pages and Version history are an entry over the page, so Back closes them. Closed by their own
+  // button: resolves once the address is the page's again
+  const onEditPanel = (open) => {
+    const at = history.location;
+    if (open) { if (!at.state?.panel) history.push({ search: at.search, state: { ...deeper(at.state), panel: true } }); return; }
+    if (!at.state?.panel) return;
+    return new Promise((done) => { const stop = history.listen(() => { stop(); done(); }); history.goBack(); });
+  };
+  useEffect(() => {
+    if (history.action === "POP" && !location.state?.panel && editor.current) editor.current.closePanel(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key]);
   const onEditClose = (changed) => {
     if (changed) setRev((r) => r + 1);
     if (history.location.state?.wrote) history.goBack(); else setEditing(false);
@@ -436,7 +448,7 @@ export default function FileViewer({ file, onSelect }) {
     editor.current = ed;
     if (!ed) { for (const t of pdfTasks.current.splice(0)) t.destroy().catch(() => {}); }
   };
-  const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage };
+  const editorProps = { file, page, title: data.name, path: folderPath(file), loadPdf, pdfDoc: isPdf, loadBase, onReady: onEditorReady, onPage: onEditPage, onPanel: onEditPanel };
   // ‹ goes back to the folder view this was opened from, its filter and place in the list with it
   const toFolder = () => {
     const { from, depth } = history.location.state || {};
