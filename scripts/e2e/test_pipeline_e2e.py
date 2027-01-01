@@ -66,22 +66,26 @@ def writer_present():
 INBOX = """# Inbox
 
 ## Do now
-- [ ] Renew the passport #project/personal [captured:: 2026-10-30]
+- [ ] Renew the passport #project/travel [captured:: 2026-10-30]
 
 ## This week
-- [ ] Book the dentist cleaning #project/personal [captured:: 2026-10-31]
+- [ ] Book the dentist cleaning #project/health [captured:: 2026-10-31]
 """
 
 PROJECT_TAGS = """# Project Tags
 
 ## The vocabulary
-- #project/personal — errands, groceries, shopping, household, pets, health
-- #project/career — job search, interviews, resume
-- #project/finance — accounts, taxes, insurance
-- #project/fitness — training, workouts
+
+| Tag | Covers | Maps to |
+|---|---|---|
+| #project/home | Cleaning, repairs, groceries, shopping, household, pets | |
+| #project/health | Doctor, dentist, training, workouts | |
+| #project/career | Job search, interviews, resume | |
+| #project/finance | Accounts, taxes, insurance | |
+| #project/travel | Trips, flights, passport and visas | |
 
 ## Retired tags
-- #project/misc — use #project/personal
+- #project/misc — use #project/home
 """
 
 
