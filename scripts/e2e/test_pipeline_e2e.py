@@ -47,9 +47,10 @@ TESTDATA = "/src/internal/testkit/tablet/testdata"  # in the rmseed container
 USER = "e2e"
 DOC = "55555555-5555-4555-8555-555555555555"  # "E2E Notes" in Projects, seeded by run.sh
 
-# writer.py imports scripts/common (llmconfig, statefile): on the host they ship next to it
+# writer.py imports scripts/common (llmconfig, statefile) and scripts/home (focusline): on the host they ship next to it
 WRITER_ENV = {**os.environ, "RM_PAGES_URL": API,
-              "PYTHONPATH": os.path.join(os.path.dirname(os.path.dirname(WRITER)), "common")}
+              "PYTHONPATH": os.pathsep.join(
+                  os.path.join(os.path.dirname(os.path.dirname(WRITER)), d) for d in ("common", "home"))}
 
 REAL_RUN = bool(RM_PAGES_URL) and os.environ.get("E2E_STUB_RMPAGES", "0") != "1"
 
@@ -66,22 +67,26 @@ def writer_present():
 INBOX = """# Inbox
 
 ## Do now
-- [ ] Renew the passport #project/personal [captured:: 2026-10-30]
+- [ ] Renew the passport #project/travel [captured:: 2026-10-30]
 
 ## This week
-- [ ] Book the dentist cleaning #project/personal [captured:: 2026-10-31]
+- [ ] Book the dentist cleaning #project/health [captured:: 2026-10-31]
 """
 
 PROJECT_TAGS = """# Project Tags
 
 ## The vocabulary
-- #project/personal — errands, groceries, shopping, household, pets, health
-- #project/career — job search, interviews, resume
-- #project/finance — accounts, taxes, insurance
-- #project/fitness — training, workouts
+
+| Tag | Covers | Maps to |
+|---|---|---|
+| #project/home | Cleaning, repairs, groceries, shopping, household, pets | |
+| #project/health | Doctor, dentist, training, workouts | |
+| #project/career | Job search, interviews, resume | |
+| #project/finance | Accounts, taxes, insurance | |
+| #project/travel | Trips, flights, passport and visas | |
 
 ## Retired tags
-- #project/misc — use #project/personal
+- #project/misc — use #project/home
 """
 
 
@@ -319,7 +324,7 @@ def test_extract_doc_tag_inserted_page_and_typed_hashtag(desktop, tmp_path):
         ["python3", WRITER, "--user", USER, "--vault", str(vault), "--state", str(state)],
         env=WRITER_ENV, capture_output=True, text=True, timeout=300)
     assert out.returncode == 0, out.stderr
-    note = (vault / "personal" / "handwritten" / "E2E Report.md").read_text()
+    note = (vault / "external" / "remarkable-reading" / "E2E Report.md").read_text()
     print("NOTE:\n" + note)
     page3 = note.split("### Page 3", 1)[1]
     assert f"[open on reMarkable](http://remarkable.svc/documents/{REPORT}?page=3)" in page3
